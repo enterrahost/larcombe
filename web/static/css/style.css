@@ -1003,6 +1003,131 @@
     resize: vertical;
   }
 
+  /* G4: compliance sources and decisions */
+  [data-lc-component="compliance-sources"] > * + *,
+  [data-lc-component="compliance-events"] > * + * {
+    margin-top: var(--lc-space-3);
+  }
+
+  [data-lc-component="compliance-sources"] h3,
+  [data-lc-component="compliance-events"] h3 {
+    margin: 0;
+  }
+
+  [data-lc-component="source-list"],
+  [data-lc-component="decision-list"] {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: var(--lc-space-3);
+  }
+
+  [data-lc-component="source"] {
+    padding: var(--lc-space-3) var(--lc-space-4);
+    border: 1px solid var(--lc-color-border);
+    border-radius: var(--lc-radius-md);
+    background: var(--lc-color-bg);
+  }
+
+  [data-lc-component="source-head"] {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--lc-space-2);
+  }
+
+  [data-lc-component="source-link"] {
+    font-weight: var(--lc-weight-semibold);
+    overflow-wrap: anywhere;
+  }
+
+  [data-lc-component="source-url"] {
+    margin-top: var(--lc-space-1);
+  }
+
+  [data-lc-component="source-url"] [data-lc-component="code"] {
+    font-size: var(--lc-text-xs);
+  }
+
+  [data-lc-component="source-meta"] {
+    margin-top: var(--lc-space-1);
+    color: var(--lc-color-muted);
+    font-size: var(--lc-text-xs);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  [data-lc-component="decision"] {
+    padding: var(--lc-space-3) var(--lc-space-4);
+    border: 1px solid var(--lc-color-border);
+    border-radius: var(--lc-radius-md);
+    background: var(--lc-color-bg);
+  }
+
+  [data-lc-component="decision"] > * + * {
+    margin-top: var(--lc-space-3);
+  }
+
+  [data-lc-component="decision-header"] {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--lc-space-2);
+  }
+
+  [data-lc-component="event-type"] {
+    font-family: var(--lc-font-mono);
+    font-size: var(--lc-text-xs);
+    overflow-wrap: anywhere;
+  }
+
+  [data-lc-component="event-time"] {
+    margin-left: auto;
+    color: var(--lc-color-muted);
+    font-size: var(--lc-text-xs);
+    white-space: nowrap;
+  }
+
+  [data-lc-component="decision"] [data-lc-component="details"] {
+    gap: var(--lc-space-2) var(--lc-space-4);
+  }
+
+  [data-lc-component="explanation"] {
+    margin: 0;
+    font-size: var(--lc-text-sm);
+    line-height: var(--lc-leading-relaxed);
+  }
+
+  [data-lc-component="citations"] {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: var(--lc-space-2);
+    font-size: var(--lc-text-sm);
+  }
+
+  [data-lc-component="citations"] li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--lc-space-2);
+  }
+
+  [data-lc-component="citation-link"] {
+    font-weight: var(--lc-weight-medium);
+    overflow-wrap: anywhere;
+  }
+
+  [data-lc-component="citation-url"] {
+    flex-basis: 100%;
+    color: var(--lc-color-muted);
+    font-family: var(--lc-font-mono);
+    font-size: var(--lc-text-xs);
+    overflow-wrap: anywhere;
+  }
+
   @media (max-width: 48rem) {
     [data-lc-component="nav"] {
       order: 3;

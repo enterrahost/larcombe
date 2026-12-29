@@ -230,12 +230,12 @@ Every tenant-owned table has `tenant_id NOT NULL` with an index; unique constrai
   - consent exists → allow `kind == follow_up` within scope.
   - sticky POPIA mark + non-POPIA policy → core denies before module (cross-policy rule).
   - `content_guard` for `consent_request`: short non-pitch copy; allow a brief sentence on what the sender does and why; reject links, price/offer/discount/trial/demo/booking CTA, urgency, feature list, social proof, case study, multiple CTAs; require sender identity and opt-out line. `follow_up` after consent may use normal content but still no false claims; respect opt-out.
-  - `on_event`: positive reply → consent + scope + evidence; negative/opt-out → never-mail; OOO treated as no reply (never-mail); late positive reply from never-mail → consent (state update) with evidence.
-  - Wording template + `SOURCES`: `ZA-POPIA-ACT`, `ZA-POPIA-S69`, `ZA-POPIA-REG6`, `ZA-POPIA-REG6-FORM4`, `ZA-POPIA-DM-GUIDANCE` — exact URLs in `docs/compliance-sources.md` §1; every reason code maps via `explain()` to one of these; copy examples in module data.
+  - `on_event`: positive reply → consent + scope + evidence; negative/opt-out → never-mail; auto-reply/OOO/unknown → no consent and no permanent block, the send hold stays and listening continues; late positive reply while held → consent with evidence (permanent suppression always wins). ADR 0006 §11 records the reconciled rulings where they differ from this summary.
+  - Wording template + `SOURCES`: `ZA-POPIA-ACT`, `ZA-POPIA-S69`, `ZA-POPIA-REG6`, `ZA-POPIA-REG6-FORM4`, `ZA-POPIA-DM-GUIDANCE`, `ZA-POPIA-ACT-S11` — exact URLs in `docs/compliance-sources.md` §1; every reason code maps via `explain()` to one of these; copy examples in module data.
 - [ ] **G4.6** CLI `larcombe modules list` (id, version, jurisdictions, sources with URLs, capabilities), `larcombe policies show/explain` (shows reason code, explanation, citation link); admin UI showing module version + source citation(s) and decision explanation.
 - [ ] **G4.7** Contract conformance suite (`tests/contract/`): reusable assertions a third-party module must pass; a tiny example module in tests (not shipped) proves the harness.
 
-### Tests (marker `gate_g4`) — includes the 8 contract acceptance tests from the spec
+### Tests (marker `gate_g4`) — includes the 10 contract acceptance clauses (the spec §10 list is authoritative; ADR 0006 §10 maps them)
 `tests/contract/test_contract_conformance.py`, `tests/unit/test_popia_module.py`, `tests/unit/test_can_spam_module.py`, `tests/unit/test_sources.py`, `tests/integration/test_compliance_engine.py`:
 - core with no modules cannot create a policy; module missing capability refuses to load.
 - CAN-SPAM content guard rejects missing opt-out/postal; accepts valid; opt-out → never-mail.

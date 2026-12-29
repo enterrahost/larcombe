@@ -2,12 +2,15 @@
 
 ``doctor`` remains the G0 placeholder until G7; ``admin bootstrap`` is the
 privileged G2 path that creates identity rows and prints a one-time invite URL.
+G4 adds module inventory and policy citation/upgrade commands (ADR 0006 §8).
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+import uuid
 from collections.abc import Sequence
 
 from larcombe_core import __version__
@@ -44,16 +47,278 @@ def build_parser() -> argparse.ArgumentParser:
         help="Membership role (default: owner).",
     )
     bootstrap_parser.add_argument("--display-name", default=None, help="User display name.")
+
+    modules_parser = subparsers.add_parser(
+        "modules", help="Inspect installed compliance modules."
+    )
+    modules_sub = modules_parser.add_subparsers(dest="modules_command", metavar="<command>")
+    modules_list = modules_sub.add_parser(
+        "list", help="List available compliance modules and their sources."
+    )
+    modules_list.add_argument(
+        "--all",
+        action="store_true",
+        help="Also list rejected/unavailable entry points with diagnostics.",
+    )
+
+    policies_parser = subparsers.add_parser(
+        "policies", help="Inspect and upgrade compliance policies."
+    )
+    policies_sub = policies_parser.add_subparsers(dest="policies_command", metavar="<command>")
+    show_parser = policies_sub.add_parser(
+        "show", help="Show a policy, its pinned module sources and upgrade history."
+    )
+    show_parser.add_argument("policy_id", nargs="?", help="Policy id (or list with --tenant).")
+    show_parser.add_argument("--tenant", default=None, help="Tenant slug for RLS-scoped access.")
+    explain_parser = policies_sub.add_parser(
+        "explain", help="Explain one reason code with its cited module sources."
+    )
+    explain_parser.add_argument("policy_id", help="Policy id.")
+    explain_parser.add_argument("reason_code", help="Reason code to explain.")
+    explain_parser.add_argument("--tenant", default=None, help="Tenant slug for RLS-scoped access.")
+    upgrade_parser = policies_sub.add_parser(
+        "upgrade", help="Explicitly upgrade a policy's pinned module version."
+    )
+    upgrade_parser.add_argument("policy_id", help="Policy id.")
+    upgrade_parser.add_argument("--to-version", required=True, help="Target module version.")
+    upgrade_parser.add_argument("--tenant", default=None, help="Tenant slug for RLS-scoped access.")
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the command.
+def _print_source(source, *, indent: str = "  ") -> None:
+    print(
+        f"{indent}source {source.id} | {source.title} | {source.url} | "
+        f"official={str(source.official).lower()} | accessed={source.accessed_at or '-'} | "
+        f"provision={source.provision or '-'}"
+    )
 
-    ``argv`` defaults to the process arguments. Returns the process exit code:
-    zero for ``doctor`` and for bare invocation (help text), while argparse
-    exits with status two on an unknown command.
-    """
+
+def _cmd_modules_list(args: argparse.Namespace) -> int:
+    from sqlalchemy import create_engine
+
+    from larcombe_core.compliance import loader
+    from larcombe_core.config import Settings
+
+    result = loader.discover_modules()
+    settings = Settings()
+    url = settings.admin_database_url or settings.database_url
+    if url:
+        engine = create_engine(url)
+        try:
+            loader.record_module_observations(engine, discovery=result)
+        except Exception:
+            pass
+        finally:
+            engine.dispose()
+    if not result.modules:
+        print("No compliance modules are available.")
+    for module_id in sorted(result.modules):
+        metadata = result.modules[module_id].metadata
+        sticky = metadata.sticky_mark if metadata.sticky_mark is not None else "-"
+        print(
+            f"module {metadata.id} version={metadata.version} "
+            f"contract={metadata.contract_version} "
+            f"jurisdictions={','.join(metadata.jurisdictions)} "
+            f"strictness={metadata.strictness} sticky_mark={sticky}"
+        )
+        print(f"  requires: {', '.join(sorted(metadata.requires)) or '-'}")
+        for source in metadata.sources:
+            _print_source(source)
+    if args.all:
+        print("unavailable entry points:")
+        if not result.diagnostics:
+            print("  none")
+        for diagnostic in result.diagnostics:
+            print(
+                f"  entry={diagnostic.entry_point or '-'} "
+                f"module_id={diagnostic.module_id or '-'} reason={diagnostic.reason}"
+            )
+    return 0
+
+
+def _open_admin_session():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from larcombe_core.config import Settings
+
+    settings = Settings()
+    if not settings.admin_database_url:
+        raise RuntimeError(
+            "LARCOMBE_ADMIN_DATABASE_URL is required for policies commands"
+        )
+    engine = create_engine(settings.admin_database_url)
+    return engine, Session(engine)
+
+
+def _resolve_policy(session, policy_id: str, tenant_slug: str | None):
+    from sqlalchemy import select
+
+    from larcombe_core.db.models import CompliancePolicy, Tenant
+    from larcombe_core.db.repository import tenant_repository
+
+    try:
+        policy_uuid = uuid.UUID(policy_id)
+    except ValueError:
+        raise ValueError("invalid policy id") from None
+    if tenant_slug:
+        tenant = session.scalar(select(Tenant).where(Tenant.slug == tenant_slug))
+        if tenant is None:
+            raise LookupError(f"tenant {tenant_slug!r} not found")
+        repo = tenant_repository(session, tenant.id, cipher=None)
+        policy = repo.get(CompliancePolicy, policy_uuid)
+        if policy is None:
+            raise LookupError("policy not found")
+        return repo, policy
+    policy = session.get(CompliancePolicy, policy_uuid)
+    if policy is None:
+        raise LookupError(
+            "policy not found (use a privileged admin role or --tenant <slug>)"
+        )
+    repo = tenant_repository(session, policy.tenant_id, cipher=None)
+    policy = repo.get(CompliancePolicy, policy_uuid)
+    if policy is None:
+        raise LookupError("policy not found")
+    return repo, policy
+
+
+def _cmd_policies_show(args: argparse.Namespace) -> int:
+    from sqlalchemy import select, text
+
+    from larcombe_core.compliance import loader
+    from larcombe_core.db.models import CompliancePolicy, List
+
+    engine, session = _open_admin_session()
+    try:
+        if not args.policy_id:
+            if not args.tenant:
+                raise ValueError("provide a policy id or --tenant <slug>")
+            from larcombe_core.db.models import Tenant
+            from larcombe_core.db.repository import tenant_repository
+
+            tenant = session.scalar(select(Tenant).where(Tenant.slug == args.tenant))
+            if tenant is None:
+                raise LookupError(f"tenant {args.tenant!r} not found")
+            repo = tenant_repository(session, tenant.id, cipher=None)
+            policies = list(
+                session.scalars(
+                    repo.select(CompliancePolicy).order_by(
+                        CompliancePolicy.created_at, CompliancePolicy.id
+                    )
+                ).all()
+            )
+            if not policies:
+                print("No policies are available.")
+                return 0
+            for policy in policies:
+                print(
+                    f"policy {policy.id} name={policy.name!r} module={policy.module_id} "
+                    f"version={policy.module_version} strictness={policy.strictness}"
+                )
+            return 0
+        repo, policy = _resolve_policy(session, args.policy_id, args.tenant)
+        loaded = loader.get_loaded_module(policy.module_id, version=policy.module_version)
+        list_count = repo.count(List, List.policy_id == policy.id)
+        print(f"policy {policy.id}")
+        print(f"  name: {policy.name}")
+        print(
+            f"  module: {policy.module_id} version {policy.module_version} "
+            f"contract {policy.module_contract_version or '-'}"
+        )
+        print(f"  strictness: {policy.strictness}")
+        print(f"  sticky_mark: {policy.sticky_mark or '-'}")
+        print(f"  disabled: {'yes' if policy.disabled_at else 'no'}")
+        print(f"  list_count: {list_count}")
+        print("  config:")
+        print(json.dumps(policy.config_json or {}, indent=2, sort_keys=True))
+        if loaded is None:
+            print("  module sources: module unavailable (pinned version not installed)")
+        else:
+            print("  module sources:")
+            for source in loaded.metadata.sources:
+                _print_source(source, indent="    ")
+        upgrade_rows = session.execute(
+            text(
+                "SELECT before_json, after_json, created_at, actor_type, actor_id "
+                "FROM audit_log WHERE tenant_id = :t AND action = 'policy.module_upgrade' "
+                "AND target_id = :p ORDER BY id DESC LIMIT 20"
+            ),
+            {"t": str(policy.tenant_id), "p": str(policy.id)},
+        ).all()
+        print("  recent upgrades:")
+        if not upgrade_rows:
+            print("    none")
+        for row in upgrade_rows:
+            created = row.created_at.isoformat() if row.created_at else ""
+            print(
+                f"    {created} before={json.dumps(row.before_json, sort_keys=True)} "
+                f"after={json.dumps(row.after_json, sort_keys=True)}"
+            )
+        return 0
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def _cmd_policies_explain(args: argparse.Namespace) -> int:
+    from larcombe_contracts import Explanation
+    from larcombe_core.compliance import loader
+
+    engine, session = _open_admin_session()
+    try:
+        _repo, policy = _resolve_policy(session, args.policy_id, args.tenant)
+        loaded = loader.get_loaded_module(policy.module_id, version=policy.module_version)
+        if loaded is None:
+            raise LookupError(
+                f"module {policy.module_id} version {policy.module_version} is unavailable"
+            )
+        try:
+            explanation = loaded.module.explain(args.reason_code)
+        except Exception:
+            raise ValueError(
+                f"reason code {args.reason_code!r} is not explained by the module"
+            ) from None
+        if (
+            not isinstance(explanation, Explanation)
+            or not isinstance(explanation.text, str)
+            or not explanation.text.strip()
+        ):
+            raise ValueError("module returned an invalid explanation")
+        source_ids = tuple(explanation.source_ids)
+        sources_by_id = {source.id: source for source in loaded.metadata.sources}
+        if not source_ids or any(source_id not in sources_by_id for source_id in source_ids):
+            raise ValueError("module explanation cites unknown or missing sources")
+        print(f"reason: {args.reason_code}")
+        print(f"module: {loaded.metadata.id} version {loaded.metadata.version}")
+        print(f"explanation: {explanation.text}")
+        for source_id in source_ids:
+            source = sources_by_id[source_id]
+            _print_source(source, indent="  citation ")
+        return 0
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def _cmd_policies_upgrade(args: argparse.Namespace) -> int:
+    from larcombe_core.compliance.upgrade import upgrade_policy
+
+    engine, session = _open_admin_session()
+    try:
+        repo, policy = _resolve_policy(session, args.policy_id, args.tenant)
+        updated = upgrade_policy(repo, policy.id, args.to_version, actor_type="system")
+        print(
+            f"policy {updated.id} upgraded to module {updated.module_id} "
+            f"version {updated.module_version} strictness={updated.strictness}"
+        )
+        return 0
+    finally:
+        session.close()
+        engine.dispose()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command and return the process exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "doctor":
@@ -78,5 +343,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         print("usage: larcombe admin bootstrap --tenant <slug> --email <address>", file=sys.stderr)
         return 2
+    if args.command == "modules":
+        if args.modules_command == "list":
+            try:
+                return _cmd_modules_list(args)
+            except (ValueError, LookupError, RuntimeError) as exc:
+                print(f"larcombe modules list: {exc}", file=sys.stderr)
+                return 1
+        print("usage: larcombe modules list [--all]", file=sys.stderr)
+        return 2
+    if args.command == "policies":
+        handlers = {
+            "show": _cmd_policies_show,
+            "explain": _cmd_policies_explain,
+            "upgrade": _cmd_policies_upgrade,
+        }
+        handler = handlers.get(args.policies_command or "")
+        if handler is None:
+            print(
+                "usage: larcombe policies <show|explain|upgrade> ...", file=sys.stderr
+            )
+            return 2
+        try:
+            return handler(args)
+        except (ValueError, LookupError, RuntimeError) as exc:
+            print(f"larcombe policies {args.policies_command}: {exc}", file=sys.stderr)
+            return 1
     parser.print_help()
     return 0

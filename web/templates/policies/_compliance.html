@@ -1,0 +1,94 @@
+{% set source_map = {} %}
+{% for s in compliance_sources|default([]) %}{% set _ = source_map.update({s.id: s}) %}{% endfor %}
+{% set decision_variants = {'allowed': 'success', 'denied': 'danger', 'held': 'warning'} %}
+<section id="compliance" data-lc-component="card" data-lc-variant="plain" data-lc-section="compliance">
+  <div data-lc-component="section-header">
+    <h2>Compliance sources and decisions</h2>
+    <span data-lc-component="badge">{{ policy.module_id }} v{{ policy.module_version }}</span>
+  </div>
+  <p data-lc-component="muted">The module version, strictness and sticky mark are pinned to this policy. The sources below are the public references behind the rules. Decisions are the most recent events recorded for this policy (up to 50, newest first); recipients and message content are never shown here.</p>
+
+  <dl data-lc-component="details">
+    <div><dt>Pinned module</dt><dd>{{ policy.module_id }} <span data-lc-component="muted">v{{ policy.module_version }}</span></dd></div>
+    <div><dt>Strictness</dt><dd>{{ policy.strictness }}</dd></div>
+    <div><dt>Sticky mark</dt><dd>{% if policy.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ policy.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
+  </dl>
+
+  <div data-lc-component="compliance-sources" data-lc-sources>
+    <h3>Module sources</h3>
+    {% if compliance_sources|default([]) %}
+    <ol data-lc-component="source-list">
+      {% for s in compliance_sources %}
+      <li data-lc-component="source" data-lc-source-id="{{ s.id }}">
+        <div data-lc-component="source-head">
+          <a data-lc-component="source-link" href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.title }}</a>
+          {% if s.official %}<span data-lc-component="badge" data-lc-variant="success">Official</span>{% else %}<span data-lc-component="badge">Secondary</span>{% endif %}
+        </div>
+        <p data-lc-component="source-url"><code data-lc-component="code">{{ s.url }}</code></p>
+        <p data-lc-component="source-meta">
+          <span data-lc-component="source-id">{{ s.id }}</span>
+          {% if s.publisher %}<span> · {{ s.publisher }}</span>{% endif %}
+          {% if s.provision %}<span> · {{ s.provision }}</span>{% endif %}
+          {% if s.version_date %}<span> · version {{ s.version_date }}</span>{% endif %}
+          {% if s.accessed_at %}<span> · accessed {{ s.accessed_at }}</span>{% endif %}
+        </p>
+        {% if s.notes %}<p data-lc-component="hint">{{ s.notes }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p data-lc-component="empty">No sources are available for this policy's pinned module version. The module may not be installed or available.</p>
+    {% endif %}
+  </div>
+
+  <div data-lc-component="compliance-events" data-lc-events>
+    <div data-lc-component="section-header">
+      <h3>Recent decisions</h3>
+      <span data-lc-component="count">{{ compliance_events|default([])|length }} shown · latest 50 at most</span>
+    </div>
+    {% if compliance_events|default([]) %}
+    <ol data-lc-component="decision-list">
+      {% for e in compliance_events %}
+      {% set es = namespace(items=[]) %}
+      {% if e.sources is defined and e.sources %}
+        {% set es.items = e.sources %}
+      {% elif e.source_ids is defined and e.source_ids %}
+        {% for sid in e.source_ids %}
+          {% if sid in source_map %}{% set es.items = es.items + [source_map[sid]] %}{% endif %}
+        {% endfor %}
+      {% endif %}
+      <li data-lc-component="decision" data-lc-event data-lc-event-type="{{ e.event_type }}">
+        <div data-lc-component="decision-header">
+          {% if e.decision %}<span data-lc-component="badge" data-lc-variant="{{ decision_variants.get(e.decision, 'info') }}">{{ e.decision|capitalize }}</span>{% else %}<span data-lc-component="badge">Recorded</span>{% endif %}
+          <span data-lc-component="event-type" data-lc-event-type="{{ e.event_type }}">{{ e.event_type }}</span>
+          <time data-lc-component="event-time" datetime="{{ e.created_at }}">{{ (e.created_at|string)[:19]|replace('T', ' ') }} UTC</time>
+        </div>
+        <dl data-lc-component="details">
+          <div><dt>Message</dt><dd>{% if e.message_id %}<code data-lc-component="code" data-lc-event-message>{{ e.message_id|string }}</code>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+          <div><dt>Module</dt><dd>{{ e.module_id|default(policy.module_id) }}{% if e.module_version %} <span data-lc-component="muted">v{{ e.module_version }}</span>{% endif %}</dd></div>
+          {% if e.reason_code %}<div><dt>Reason</dt><dd><code data-lc-component="code" data-lc-event-reason>{{ e.reason_code }}</code></dd></div>{% endif %}
+        </dl>
+        {% if e.explanation %}<p data-lc-component="explanation" data-lc-event-explanation>{{ e.explanation }}</p>{% endif %}
+        {% if es.items %}
+        <ul data-lc-component="citations" aria-label="Cited sources">
+          {% for s in es.items %}
+          <li>
+            <a href="{{ s.url }}" target="_blank" rel="noopener noreferrer" data-lc-component="citation-link">{{ s.title }}</a>
+            {% if s.official %}<span data-lc-component="badge" data-lc-variant="success">Official</span>{% endif %}
+            <span data-lc-component="citation-url">{{ s.url }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% elif e.source_ids is defined and e.source_ids %}
+        <p data-lc-component="hint">Cited source ids recorded for this event: {{ e.source_ids|join(', ') }}. Their details are not available for the pinned module version.</p>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p data-lc-component="empty">No compliance decisions have been recorded for this policy yet.</p>
+    {% endif %}
+  </div>
+
+  <p data-lc-component="hint">Read-only. This section shows event types, message ids, decisions, reason codes, explanations and cited sources only. Recipient details and message content are not displayed here.</p>
+</section>

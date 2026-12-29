@@ -35,14 +35,14 @@
 
 | Source id | What | Official link | Used for |
 |---|---|---|---|
-| `US-CANSPAM-STATUTE` | CAN-SPAM Act of 2003, 15 U.S.C. §§ 7701–7705 (esp. § 7704 requirements) | https://www.govinfo.gov/content/pkg/USCODE-2024-title15/html/USCODE-2024-title15-chap103.htm | Primary statute |
+| `US-CANSPAM-STATUTE` | CAN-SPAM Act of 2003, 15 U.S.C. §§ 7701–7713 (esp. § 7704 requirements) | https://www.govinfo.gov/content/pkg/USCODE-2024-title15/html/USCODE-2024-title15-chap103.htm | Primary statute |
 | `US-CANSPAM-RULE` | FTC CAN-SPAM Rule, 16 CFR Part 316 | https://www.ecfr.gov/current/title-16/chapter-I/subchapter-C/part-316 | Implementing rules |
 | `US-FTC-GUIDE` | FTC, "CAN-SPAM Act: A Compliance Guide for Business" | https://www.ftc.gov/business-guidance/resources/can-spam-act-compliance-guide-business (browser check required; FTC blocks automated clients) | Plain-language compliance checklist |
 
 **How the module maps to the law** (15 U.S.C. § 7704)
 
 - Accurate header information and non-deceptive subject lines → content guard rejects deceptive "re:"/"fwd:" and similar; sender identity must be true.
-- Identify the message as an advertisement (with the limited exception where the recipient gave prior affirmative consent) → module config/flag, default footer wording.
+- Identify the message as an advertisement (with the limited exception where the recipient gave prior affirmative consent) → **not enforced by the G4 module**: there is no advertisement-label policy field yet; this is a known gap recorded in ADR 0006 (R6) for legal review and a future contract policy-schema change.
 - Include a valid physical postal address → required from policy config (`postal_address` in every cold message).
 - Clear and conspicuous notice of the opportunity to opt out and a working mechanism → opt-out line (reply-based) and optional unsubscribe link.
 - Honor an opt-out within 10 business days → core sets permanent `never_mail` immediately on opt-out (stricter than 10 days).

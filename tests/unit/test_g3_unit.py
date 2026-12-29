@@ -7,6 +7,7 @@ import types
 
 import pytest
 
+from larcombe_contracts import Source
 from larcombe_core import g3
 from larcombe_core.compliance.modules import (
     build_module_metadata,
@@ -16,6 +17,47 @@ from larcombe_core.compliance.modules import (
 )
 
 pytestmark = pytest.mark.gate_g3
+
+_FAKE_SOURCES = (
+    Source(
+        id="FAKE-1",
+        title="Fake source",
+        url="https://example.test/source",
+        publisher="Tests",
+        official=True,
+    ),
+)
+
+
+def _fake_protocol_module(namespace) -> types.SimpleNamespace | None:
+    """Build a protocol-valid module object from a test namespace's declaration."""
+    raw = getattr(namespace, "MODULE_METADATA", None)
+    if not isinstance(raw, dict):
+        return None
+    required = {
+        "id", "version", "jurisdictions", "strictness", "sticky_mark",
+        "contract_version", "policy_schema",
+    }
+    if not required.issubset(raw):
+        return None
+    declared_sources = tuple(raw.get("sources") or raw.get("SOURCES") or _FAKE_SOURCES)
+    return types.SimpleNamespace(
+        id=raw["id"],
+        version=raw["version"],
+        jurisdictions=tuple(raw["jurisdictions"]),
+        requires=frozenset(raw.get("requires", ())),
+        sources=declared_sources,
+        SOURCES=declared_sources,
+        policy_schema=raw["policy_schema"],
+        strictness=raw["strictness"],
+        sticky_mark=raw["sticky_mark"],
+        contract_version=raw["contract_version"],
+        MODULE_METADATA=raw,
+        assess=lambda ctx: None,
+        content_guard=lambda ctx: None,
+        on_event=lambda event: (),
+        explain=lambda code: None,
+    )
 
 
 def test_first_party_modules_expose_expected_metadata() -> None:
@@ -143,7 +185,8 @@ class _FakeEntryPoint:
     def load(self):
         if self._fail:
             raise ImportError("boom")
-        return lambda: None
+        module = sys.modules.get(self.module)
+        return lambda: _fake_protocol_module(module) if module is not None else None
 
 
 def test_registry_excludes_modules_with_missing_or_broken_metadata(monkeypatch) -> None:
@@ -223,6 +266,19 @@ def _first_party_metadata(module_id: str) -> dict:
             "strictness": 50 if module_id == "popia" else 10,
             "sticky_mark": "popia" if module_id == "popia" else None,
             "jurisdictions": ("ZA",) if module_id == "popia" else ("US",),
+            "requires": (
+                frozenset(
+                    {
+                        "ledger.one_shot", "ledger.never_mail", "ledger.consent",
+                        "ledger.sticky_marking", "content.guard", "reply.intent",
+                        "audit.append",
+                    }
+                )
+                if module_id == "popia"
+                else frozenset({"ledger.never_mail", "content.guard", "audit.append"})
+            ),
+            "sources": _FAKE_SOURCES,
+            "SOURCES": _FAKE_SOURCES,
         }
     )
     return raw

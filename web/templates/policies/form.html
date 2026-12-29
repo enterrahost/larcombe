@@ -146,5 +146,8 @@
   </section>
   {% endif %}
   {% endif %}
+  {% if not is_new %}
+  {% include "policies/_compliance.html" %}
+  {% endif %}
 </div>
 {% endblock %}

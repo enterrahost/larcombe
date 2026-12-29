@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from larcombe_core.compliance.modules import validate_policy_schema
+from larcombe_core.compliance.schema import validate_policy_schema
 from larcombe_core.crypto import normalise_email
 
 PAGE_SIZE_LISTS = 25

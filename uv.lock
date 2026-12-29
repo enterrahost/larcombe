@@ -506,11 +506,23 @@ dev = [
 name = "larcombe-compliance-can-spam"
 version = "0.1.0"
 source = { editable = "packages/compliance-can-spam" }
+dependencies = [
+    { name = "larcombe-contracts" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "larcombe-contracts", editable = "packages/contracts" }]
 
 [[package]]
 name = "larcombe-compliance-popia"
 version = "0.1.0"
 source = { editable = "packages/compliance-popia" }
+dependencies = [
+    { name = "larcombe-contracts" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "larcombe-contracts", editable = "packages/contracts" }]
 
 [[package]]
 name = "larcombe-contracts"
@@ -527,6 +539,7 @@ dependencies = [
     { name = "cryptography" },
     { name = "itsdangerous" },
     { name = "jinja2" },
+    { name = "larcombe-contracts" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -545,6 +558,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=43,<47" },
     { name = "itsdangerous", specifier = ">=2.2,<3" },
     { name = "jinja2", specifier = ">=3.1,<4" },
+    { name = "larcombe-contracts", editable = "packages/contracts" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2.9,<3" },
     { name = "pydantic-settings", specifier = ">=2.5,<3" },

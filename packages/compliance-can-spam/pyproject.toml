@@ -8,7 +8,12 @@ version = "0.1.0"
 description = "Larcombe compliance module for the United States CAN-SPAM rules."
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = []
+dependencies = [
+    "larcombe-contracts",
+]
+
+[tool.uv.sources]
+larcombe-contracts = { workspace = true }
 
 [project.entry-points."larcombe.compliance"]
 can-spam = "larcombe_compliance_can_spam:get_module"

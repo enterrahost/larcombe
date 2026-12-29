@@ -976,10 +976,11 @@ class TenantScopedRepository:
         reply_event_id: UUID | str,
         intent: str,
         evidence_ref: str | None = None,
-        consent_scope: str,
+        consent_scope: str | None = None,
         consent_channel: str | None = None,
         wording_version: str | None = None,
         lifted_by: UUID | None = None,
+        grant_consent: bool = True,
     ) -> HoldLiftResult:
         """Apply a persisted positive reply event to the active hold for a message.
 
@@ -1037,17 +1038,21 @@ class TenantScopedRepository:
         )
         if updated != 1:
             raise LookupError("send hold could not be lifted")
-        consent_id = self.add_consent(
-            email=normalised,
-            reply_event_id=reply_event_id,
-            evidence_ref=evidence,
-            channel=consent_channel or hold.channel,
-            scope=consent_scope,
-            wording_version=wording_version,
-            module_id=hold.module_id,
-            module_version=hold.module_version,
-            created_by=lifted_by,
-        )
+        consent_id: UUID | None = None
+        if grant_consent:
+            if not consent_scope:
+                raise ValueError("consent_scope is required when granting consent")
+            consent_id = self.add_consent(
+                email=normalised,
+                reply_event_id=reply_event_id,
+                evidence_ref=evidence,
+                channel=consent_channel or hold.channel,
+                scope=consent_scope,
+                wording_version=wording_version,
+                module_id=hold.module_id,
+                module_version=hold.module_version,
+                created_by=lifted_by,
+            )
         self.add_compliance_event(
             event_type="send_hold.lifted",
             decision="allowed",
@@ -1058,7 +1063,7 @@ class TenantScopedRepository:
             module_version=hold.module_version,
             effects_json={
                 "email_hash": reply_hash,
-                "consent_id": str(consent_id),
+                "consent_id": str(consent_id) if consent_id is not None else None,
                 "alias_reply": alias_reply,
             },
         )

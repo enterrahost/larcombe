@@ -49,6 +49,7 @@ from larcombe_core.config import Settings
 from larcombe_core.crypto import FieldCipher
 from larcombe_core.db.models import (
     Campaign,
+    ComplianceEvent,
     CompliancePolicy,
     Contact,
     List,
@@ -1045,6 +1046,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.cipher = cipher
     app.state.templates = Jinja2Templates(directory=str(cfg.web_dir / "templates"))
     templates: Jinja2Templates = app.state.templates
+    if resolved.admin_database_url:
+        observation_engine = create_engine(resolved.admin_database_url)
+        try:
+            compliance_modules.record_module_observations(observation_engine)
+        except Exception:
+            pass
+        finally:
+            observation_engine.dispose()
     app.add_middleware(PortalMiddleware)
     app.mount(
         "/static",
@@ -3541,6 +3550,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             list_count = repo.count(List, List.policy_id == policy.id)
             policy_dict = _g3_policy_dict(policy, list_count=list_count)
             policy_dict["config"] = dict(policy.config_json or {})
+            loaded = compliance_modules.get_loaded_module(
+                policy.module_id, version=policy.module_version
+            )
+            pinned_sources = (
+                list(loaded.metadata.sources) if loaded is not None else []
+            )
+            compliance_sources = [source.as_dict() for source in pinned_sources]
+            source_by_id = {item["id"]: item for item in compliance_sources}
+            event_rows = db.scalars(
+                repo.select(
+                    ComplianceEvent,
+                    ComplianceEvent.policy_id == policy.id,
+                )
+                .order_by(
+                    ComplianceEvent.created_at.desc(), ComplianceEvent.id.desc()
+                )
+                .limit(50)
+            ).all()
+            compliance_events = [
+                {
+                    "id": row.id,
+                    "event_type": row.event_type,
+                    "message_id": str(row.message_id) if row.message_id else None,
+                    "decision": row.decision,
+                    "reason_code": row.reason_code,
+                    "explanation": row.explanation,
+                    "module_id": row.module_id,
+                    "module_version": row.module_version,
+                    "source_ids": list(row.source_ids or []),
+                    "sources": [
+                        source_by_id[source_id]
+                        for source_id in (row.source_ids or [])
+                        if source_id in source_by_id
+                    ],
+                    "created_at": (
+                        row.created_at.isoformat() if row.created_at else None
+                    ),
+                }
+                for row in event_rows
+            ]
         return _render(
             request,
             "policies/form.html",
@@ -3550,6 +3599,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             modules=modules,
             module=selected,
             schema=selected["policy_schema"] if selected is not None else None,
+            compliance_sources=compliance_sources,
+            compliance_events=compliance_events,
             notice=g3.safe_notice(request.query_params.get("notice")),
         )
 

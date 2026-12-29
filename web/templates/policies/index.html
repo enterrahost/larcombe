@@ -37,12 +37,13 @@
             <td>{% if p.disabled %}<span data-lc-component="badge">Disabled</span>{% else %}<span data-lc-component="badge" data-lc-variant="success">Active</span>{% endif %}</td>
             <td>{{ p.list_count }}</td>
             <td>
-              {% if not p.disabled %}
               <div data-lc-component="actions">
+                {% if not p.disabled %}
                 <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('policy_edit', policy_id=p.id) }}">Edit</a>
                 <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('policy_disable_confirm', policy_id=p.id) }}">Disable</a>
+                {% endif %}
+                <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('policy_edit', policy_id=p.id) }}#compliance">Sources</a>
               </div>
-              {% endif %}
             </td>
           </tr>
           {% endfor %}
