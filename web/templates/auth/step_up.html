@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Confirm your identity · Larcombe{% endblock %}
+{% block page_id %}step-up{% endblock %}
+{% block content %}
+<div data-lc-component="auth-shell">
+  <section data-lc-component="card" data-lc-variant="auth">
+    <p data-lc-component="eyebrow">Security check</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Confirm your identity</h1>
+    <p data-lc-component="muted">This action needs a fresh check. Confirm with your passkey, authenticator code or a recovery code. You stay signed in.</p>
+
+    <p data-lc-component="alert" data-lc-variant="error" role="alert" data-lc-error hidden></p>
+
+    <form data-lc-form="step-up" data-lc-next-url="{{ next_url|default('') }}" data-lc-home-url="{{ request.url_for('home') }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <button type="button" data-lc-component="button" data-lc-variant="primary" data-lc-action="passkey-step-up" data-lc-begin-url="{{ request.url_for('step_up_passkey_begin') }}" data-lc-complete-url="{{ request.url_for('step_up_passkey_complete') }}">Confirm with passkey</button>
+      <p data-lc-component="hint" data-lc-passkey-note hidden>Passkeys are not available in this browser. Use a code below.</p>
+
+      <div data-lc-component="divider"><span>or use a code</span></div>
+
+      <div data-lc-component="field">
+        <label for="step-up-totp-code">Authenticator code</label>
+        <input id="step-up-totp-code" name="totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+        <button type="submit" data-lc-component="button" data-lc-variant="secondary" data-lc-factor="totp" data-lc-endpoint="{{ request.url_for('step_up') }}">Confirm with authenticator code</button>
+      </div>
+
+      <div data-lc-component="field">
+        <label for="step-up-recovery-code">Recovery code</label>
+        <input id="step-up-recovery-code" name="recovery_code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button type="submit" data-lc-component="button" data-lc-variant="secondary" data-lc-factor="recovery" data-lc-endpoint="{{ request.url_for('step_up') }}">Confirm with recovery code</button>
+      </div>
+    </form>
+
+    <p data-lc-component="hint"><a href="{{ request.url_for('home') }}">Cancel and go back</a></p>
+    <noscript>
+      <p data-lc-component="alert" data-lc-variant="warning">Confirming your identity needs JavaScript in this browser.</p>
+    </noscript>
+  </section>
+</div>
+{% endblock %}

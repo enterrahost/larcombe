@@ -81,3 +81,20 @@ FROM larcombe_app;
 GRANT USAGE, SELECT ON SEQUENCE
     public.audit_log_id_seq, public.compliance_events_id_seq
 TO larcombe_app;
+
+-- G2 auth tables (created by migration 0002). The runtime role maintains
+-- sessions, passkeys, TOTP, recovery codes and challenges, reads/consumes
+-- invites, and appends login attempts; it never deletes auth rows.
+REVOKE ALL PRIVILEGES ON TABLE
+    public.sessions, public.passkey_credentials, public.totp_secrets,
+    public.recovery_codes, public.invites, public.login_attempts,
+    public.auth_challenges
+FROM larcombe_app;
+GRANT SELECT, INSERT, UPDATE ON TABLE
+    public.sessions, public.passkey_credentials, public.totp_secrets,
+    public.recovery_codes, public.auth_challenges
+TO larcombe_app;
+GRANT SELECT, UPDATE ON TABLE public.invites TO larcombe_app;
+GRANT SELECT, INSERT ON TABLE public.login_attempts TO larcombe_app;
+REVOKE ALL PRIVILEGES ON SEQUENCE public.login_attempts_id_seq FROM larcombe_app;
+GRANT USAGE, SELECT ON SEQUENCE public.login_attempts_id_seq TO larcombe_app;

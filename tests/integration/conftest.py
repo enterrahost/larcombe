@@ -9,18 +9,23 @@ accepted. RLS is exercised through the non-owner ``larcombe_app`` role using
 
 from __future__ import annotations
 
+import base64
 import os
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from larcombe_core.app import create_app
+from larcombe_core.config import Settings
 from larcombe_core.crypto import FieldCipher
 from larcombe_core.db.repository import tenant_repository
 from larcombe_core.services.identity import create_tenant
@@ -282,3 +287,101 @@ def rls_world(owner_engine: Engine, cipher: FieldCipher, make_tenant):
             "reply_event_id": reply.id,
             "unused_reply_event_id": unused_reply.id,
         }
+
+
+_MINIMAL_TEMPLATES = {
+    "base.html": (
+        "{% block content %}{% endblock %}|{{ csrf_token }}|"
+        "{{ root_path }}|{{ custom_css_url or '' }}"
+    ),
+    "error.html": "ERROR {{ status_code }} {{ message }}|{{ csrf_token }}",
+    "auth/login.html": (
+        "LOGIN|{{ csrf_token }}|{{ error or '' }}|{{ email or '' }}|{{ tenant_slug or '' }}"
+        "|{{ custom_css_url or '' }}"
+    ),
+    "auth/invite.html": (
+        "INVITE|{{ csrf_token }}|{{ invite_token }}|{{ tenant_name }}|{{ masked_email }}"
+    ),
+    "auth/totp_setup.html": (
+        "TOTP|{{ csrf_token }}|{{ secret }}|{{ otpauth_uri }}|{{ qr_svg_url }}"
+    ),
+    "auth/recovery_codes.html": "RECOVERY|{{ csrf_token }}|{{ recovery_codes }}",
+    "auth/step_up.html": "STEPUP|{{ csrf_token }}|{{ next_url or '' }}",
+    "account/sessions.html": (
+        "SESSIONS|{{ csrf_token }}|{{ sessions|length }}|"
+        "{% for s in sessions %}{{ s.id }}:{{ 'current' if s.current else '' }};{% endfor %}"
+    ),
+}
+
+
+@pytest.fixture(scope="session")
+def g2_web_dir(tmp_path_factory):
+    """A minimal complete web directory so app startups do not depend on frontend files."""
+    root = tmp_path_factory.mktemp("larcombe-web")
+    templates = root / "templates"
+    (templates / "auth").mkdir(parents=True)
+    (templates / "account").mkdir(parents=True)
+    for name, content in _MINIMAL_TEMPLATES.items():
+        (templates / name).write_text(content, encoding="utf-8")
+    (root / "static" / "css").mkdir(parents=True)
+    (root / "static" / "js").mkdir(parents=True)
+    (root / "static" / "css" / "style.css").write_text("body{}", encoding="utf-8")
+    (root / "static" / "js" / "auth.js").write_text("// auth", encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def g2_settings(g2_web_dir, test_db_url, app_db_url):
+    """Validated app settings using the runtime role on larcombe_test."""
+    return Settings(
+        database_url=app_db_url,
+        admin_database_url=test_db_url,
+        origin="http://localhost:8000",
+        rp_id="localhost",
+        root_path="",
+        web_dir=g2_web_dir,
+        session_secret="s" * 48,
+        master_key=base64.b64encode(b"0" * 32).decode(),
+        blind_index_key=base64.b64encode(b"1" * 32).decode(),
+        key_id="test-key",
+        key_version=1,
+        allowed_ips="127.0.0.1/32,::1/128",
+        trusted_proxy_ips="",
+        cookie_secure=False,
+    )
+
+
+@pytest.fixture
+def g2_app(g2_settings):
+    app = create_app(g2_settings)
+    yield app
+    app.state.engine.dispose()
+
+
+@pytest.fixture
+def g2_client(g2_app):
+    client = TestClient(
+        g2_app,
+        base_url="http://localhost:8000",
+        client=("127.0.0.1", 50000),
+        follow_redirects=False,
+    )
+    yield client
+    client.close()
+
+
+@pytest.fixture
+def fixed_clock(monkeypatch):
+    """Patch the injectable clock; tests advance ``holder["now"]`` instead of sleeping."""
+    holder = {"now": datetime(2026, 12, 29, 12, 0, tzinfo=UTC)}
+    monkeypatch.setattr("larcombe_core.clock.now", lambda: holder["now"])
+
+    class Clock:
+        @property
+        def now(self) -> datetime:
+            return holder["now"]
+
+        def advance(self, seconds: int) -> None:
+            holder["now"] = holder["now"] + timedelta(seconds=seconds)
+
+    return Clock()

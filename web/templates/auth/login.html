@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Larcombe{% endblock %}
+{% block page_id %}login{% endblock %}
+{% block content %}
+<div data-lc-component="auth-shell">
+  <section data-lc-component="card" data-lc-variant="auth">
+    <p data-lc-component="eyebrow">Welcome back</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Sign in</h1>
+    <p data-lc-component="muted">Use your passkey, an authenticator code or a recovery code. There is no password.</p>
+
+    <p data-lc-component="alert" data-lc-variant="error" role="alert" data-lc-error{% if not error %} hidden{% endif %}>
+      {%- if error == 'login_locked' -%}
+        Too many attempts. Wait a few minutes and try again.
+      {%- elif error == 'tenant_required' -%}
+        This account belongs to more than one workspace. Enter your workspace slug and try again.
+      {%- elif error == 'csrf_failed' or error == 'bad_origin' -%}
+        Your page has expired. Reload and try again.
+      {%- elif error -%}
+        That did not work. Check your details and try again.
+      {%- endif -%}
+    </p>
+
+    <form data-lc-form="login" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <div data-lc-component="field">
+        <label for="login-email">Work email</label>
+        <input id="login-email" name="email" type="email" autocomplete="username webauthn" inputmode="email" autocapitalize="none" spellcheck="false" required value="{{ email|default('') }}">
+      </div>
+      <div data-lc-component="field">
+        <label for="login-tenant">Workspace <span data-lc-component="optional">optional</span></label>
+        <input id="login-tenant" name="tenant_slug" type="text" autocomplete="organization" autocapitalize="none" spellcheck="false" aria-describedby="login-tenant-hint" value="{{ tenant_slug|default('') }}">
+        <p data-lc-component="hint" id="login-tenant-hint">Only needed if your email belongs to more than one workspace.</p>
+      </div>
+
+      <button type="button" data-lc-component="button" data-lc-variant="primary" data-lc-action="passkey-login" data-lc-begin-url="{{ request.url_for('passkey_login_begin') }}" data-lc-complete-url="{{ request.url_for('passkey_login_complete') }}">Sign in with a passkey</button>
+      <p data-lc-component="hint" data-lc-passkey-note hidden>Passkeys are not available in this browser. Use a code below.</p>
+
+      <div data-lc-component="divider"><span>or use a code</span></div>
+
+      <div data-lc-component="field">
+        <label for="login-totp-code">Authenticator code</label>
+        <input id="login-totp-code" name="totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" aria-describedby="login-totp-hint">
+        <p data-lc-component="hint" id="login-totp-hint">The 6-digit code from your authenticator app.</p>
+        <button type="submit" data-lc-component="button" data-lc-variant="secondary" data-lc-factor="totp" data-lc-endpoint="{{ request.url_for('totp_login') }}">Sign in with authenticator code</button>
+      </div>
+
+      <div data-lc-component="field">
+        <label for="login-recovery-code">Recovery code</label>
+        <input id="login-recovery-code" name="recovery_code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="login-recovery-hint">
+        <p data-lc-component="hint" id="login-recovery-hint">Use one of the single-use codes you saved when you set up your account.</p>
+        <button type="submit" data-lc-component="button" data-lc-variant="secondary" data-lc-factor="recovery" data-lc-endpoint="{{ request.url_for('recovery_login') }}">Sign in with recovery code</button>
+      </div>
+    </form>
+    <noscript>
+      <p data-lc-component="alert" data-lc-variant="warning">Signing in needs JavaScript in this browser.</p>
+    </noscript>
+  </section>
+</div>
+{% endblock %}

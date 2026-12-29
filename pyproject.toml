@@ -21,6 +21,8 @@ members = [
 dev = [
     "alembic>=1.14,<2",
     "fastapi>=0.115,<1",
+    "httpx>=0.27,<1",
+    "playwright>=1.48,<2",
     "pytest>=8.3,<9",
     "ruff>=0.8,<1",
     "sqlalchemy>=2.0,<2.1",
@@ -58,3 +60,7 @@ known-first-party = [
     "larcombe_core",
     "larcombe_sender",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI dependency declarations use Depends(...) in parameter defaults by design.
+"packages/core/src/larcombe_core/app.py" = ["B008"]

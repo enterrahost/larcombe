@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Set up an authenticator · Larcombe{% endblock %}
+{% block page_id %}totp-setup{% endblock %}
+{% block content %}
+<div data-lc-component="auth-shell">
+  <section data-lc-component="card" data-lc-variant="auth">
+    <p data-lc-component="eyebrow">Step 2 of 3</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Set up your authenticator app</h1>
+
+    <p data-lc-component="alert" data-lc-variant="error" role="alert" data-lc-error{% if not error %} hidden{% endif %}>
+      {%- if error -%}
+        That code did not work. Check your authenticator app and try the current code.
+      {%- endif -%}
+    </p>
+
+    {% if secret %}
+    <p data-lc-component="muted">Scan the QR code or enter the manual key in your authenticator app, then confirm with the 6-digit code it shows.</p>
+
+    <div data-lc-component="qr-panel">
+      <img data-lc-totp-qr src="{{ qr_svg_url|default('') }}" alt="QR code for the authenticator key" width="200" height="200">
+      <div data-lc-component="field">
+        <span data-lc-component="label">Manual key</span>
+        <code data-lc-component="code" data-lc-totp-secret>{{ secret }}</code>
+        <p data-lc-component="hint">Type this key into your authenticator app if you cannot scan the QR code.</p>
+      </div>
+    </div>
+
+    <form method="post" action="{{ request.url_for('totp_setup') }}" data-lc-form="totp-rotate">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <button type="submit" data-lc-component="button" data-lc-variant="secondary" data-lc-totp-regenerate>Generate a new key</button>
+    </form>
+
+    <form data-lc-form="totp-confirm" method="post" action="{{ request.url_for('totp_confirm') }}" data-lc-recovery-url="{{ request.url_for('recovery_codes_page') }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <div data-lc-component="field">
+        <label for="totp-setup-code">6-digit code</label>
+        <input id="totp-setup-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+      </div>
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Confirm and continue</button>
+    </form>
+    <p data-lc-component="hint">Keep the manual key private. Generating a new key replaces the one shown above.</p>
+    {% else %}
+    <p data-lc-component="muted">Create a key for your authenticator app. We will show it as a QR code and a manual key, then ask you to confirm a 6-digit code.</p>
+
+    <form method="post" action="{{ request.url_for('totp_setup') }}" data-lc-form="totp-start">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <button type="submit" data-lc-component="button" data-lc-variant="primary" data-lc-totp-start>Set up authenticator</button>
+    </form>
+    <p data-lc-component="hint">No key is created until you press the button.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

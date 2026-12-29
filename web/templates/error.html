@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% set code = status_code|default(500) %}
+{% block title %}{{ code }} · Larcombe{% endblock %}
+{% block page_id %}error{% endblock %}
+{% block content %}
+<div data-lc-component="auth-shell">
+  <section data-lc-component="card" data-lc-variant="auth">
+    <p data-lc-component="eyebrow">Error {{ code }}</p>
+    {% if code == 403 %}
+      <h1 data-lc-component="heading" data-lc-level="1">Access denied</h1>
+      <p data-lc-component="muted">You do not have access to this page.</p>
+    {% elif code == 404 %}
+      <h1 data-lc-component="heading" data-lc-level="1">Page not found</h1>
+      <p data-lc-component="muted">That page does not exist or is no longer available.</p>
+    {% else %}
+      <h1 data-lc-component="heading" data-lc-level="1">Something went wrong</h1>
+      <p data-lc-component="muted">We could not complete that request. Try again in a moment.</p>
+    {% endif %}
+    {% if authenticated %}
+      <a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('home') }}">Return to the portal</a>
+    {% else %}
+      <a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('login') }}">Go to sign in</a>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,45 @@
+# Larcombe web portal (FastAPI/Uvicorn) behind the local nginx reverse proxy.
+#
+# Install on the host after the workspace has been synced at
+# /opt/larcombe/app and the env file exists at /opt/larcombe/env/app.env:
+#   sudo install -m 0644 deploy/larcombe-web.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now larcombe-web
+#
+# The environment file is mode 0600 and is read by systemd before privileges
+# are dropped. LARCOMBE_WEB_DIR must point at the deployed web/ directory and
+# LARCOMBE_WEB_DIR/static/css/style.css must exist, or the app refuses to start.
+#
+# Service account: this unit runs as the dedicated, unprivileged `larcombe`
+# account, which the deployment creates (for example with useradd --system).
+# Adjust User=/Group= to the host's own service account if it differs. The
+# account must be able to read the app and write the logs directory; systemd
+# reads EnvironmentFile as root before dropping privileges, so the env file
+# may stay mode 0600.
+
+[Unit]
+Description=Larcombe web portal (FastAPI via Uvicorn)
+Documentation=https://github.com/enterrahost/larcombe
+After=network-online.target postgresql@16-main.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=larcombe
+Group=larcombe
+WorkingDirectory=/opt/larcombe/app
+EnvironmentFile=/opt/larcombe/env/app.env
+ExecStart=/opt/larcombe/venv/bin/uvicorn larcombe_core.app:create_app --factory --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+KillSignal=SIGTERM
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/larcombe/logs
+
+[Install]
+WantedBy=multi-user.target

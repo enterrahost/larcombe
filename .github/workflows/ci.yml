@@ -68,5 +68,8 @@ jobs:
           GRANT USAGE ON SCHEMA public TO larcombe_app;
           SQL
 
+      - name: Install Playwright Chromium
+        run: uv run playwright install --with-deps chromium
+
       - name: Test
         run: uv run pytest -q

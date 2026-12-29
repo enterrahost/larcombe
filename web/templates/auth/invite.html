@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Set up your account · Larcombe{% endblock %}
+{% block page_id %}invite{% endblock %}
+{% block content %}
+<div data-lc-component="auth-shell">
+  <section data-lc-component="card" data-lc-variant="auth">
+    <p data-lc-component="eyebrow">First sign-in</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Set up your account</h1>
+    {% if tenant_name %}
+    <p data-lc-component="muted">You are joining <strong>{{ tenant_name }}</strong>{% if masked_email %} as {{ masked_email }}{% endif %}.</p>
+    {% endif %}
+
+    <ol data-lc-component="steps">
+      <li>Create your passkey</li>
+      <li>Set up an authenticator app</li>
+      <li>Save your recovery codes</li>
+    </ol>
+
+    <p data-lc-component="alert" data-lc-variant="error" role="alert" data-lc-error hidden></p>
+
+    <button type="button" data-lc-component="button" data-lc-variant="primary" data-lc-action="passkey-register" data-lc-begin-url="{{ request.url_for('passkey_register_begin') }}" data-lc-complete-url="{{ request.url_for('passkey_register_complete') }}" data-lc-totp-url="{{ request.url_for('totp_setup_page') }}" data-lc-invite-token="{{ invite_token|default('') }}">Create your passkey</button>
+    <p data-lc-component="hint">A passkey lets you sign in with your device's screen lock, fingerprint or security key. No password is created.</p>
+    <p data-lc-component="hint" data-lc-passkey-note hidden>Passkeys are not available in this browser. Open this invite link in a current browser on a device that supports passkeys.</p>
+    <noscript>
+      <p data-lc-component="alert" data-lc-variant="warning">Setting up your passkey needs JavaScript in this browser.</p>
+    </noscript>
+  </section>
+</div>
+{% endblock %}

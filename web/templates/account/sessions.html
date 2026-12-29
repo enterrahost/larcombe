@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Sessions · Larcombe{% endblock %}
+{% block page_id %}sessions{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Account</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Sessions</h1>
+    <p data-lc-component="muted">These are the browsers and devices signed in to your account in this workspace. Revoking another session, or signing out everywhere, asks you to confirm your identity first.</p>
+  </header>
+
+  <div data-lc-component="sessions-list">
+    {% for s in sessions %}
+    <article data-lc-component="session"{% if s.current %} data-lc-variant="current"{% endif %}>
+      <header data-lc-component="session-header">
+        <h2>{% if s.current %}This session{% else %}Session{% endif %}</h2>
+        {% if s.current %}<span data-lc-component="badge" data-lc-variant="success">Current</span>{% endif %}
+      </header>
+      <dl data-lc-component="details">
+        <div><dt>Created</dt><dd>{{ (s.created_at|string)[:16]|replace('T', ' ') }} UTC</dd></div>
+        <div><dt>Last seen</dt><dd>{{ (s.last_seen_at|string)[:16]|replace('T', ' ') }} UTC</dd></div>
+        <div><dt>IP address</dt><dd>{{ s.ip if s.ip else 'Unknown' }}</dd></div>
+        <div><dt>Device</dt><dd>{{ s.user_agent if s.user_agent else 'Unknown' }}</dd></div>
+      </dl>
+      <form method="post" action="{{ request.url_for('session_revoke', session_id=s.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+        <button type="submit" data-lc-component="button" data-lc-variant="quiet">{{ 'Sign out' if s.current else 'Revoke' }}</button>
+      </form>
+    </article>
+    {% else %}
+    <p data-lc-component="muted">No active sessions were found.</p>
+    {% endfor %}
+  </div>
+
+  <section data-lc-component="card" data-lc-variant="danger">
+    <h2>Sign out everywhere</h2>
+    <p data-lc-component="muted">Ends every active session for your user, including on other devices. You will need to sign in again.</p>
+    <form method="post" action="{{ request.url_for('sessions_revoke_all') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <button type="submit" data-lc-component="button" data-lc-variant="danger">Sign out of all sessions</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

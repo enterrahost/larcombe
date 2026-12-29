@@ -1,13 +1,13 @@
 """Command line entry point for the Larcombe control plane.
 
-Only the version flag and the ``doctor`` placeholder exist in G0. ``doctor``
-prints a placeholder message and exits zero; real environment checks arrive
-with the deploy hardening work in G7.
+``doctor`` remains the G0 placeholder until G7; ``admin bootstrap`` is the
+privileged G2 path that creates identity rows and prints a one-time invite URL.
 """
 
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Sequence
 
 from larcombe_core import __version__
@@ -29,6 +29,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", metavar="<command>")
     subparsers.add_parser("doctor", help="Check the local installation.")
+    admin_parser = subparsers.add_parser("admin", help="Privileged administration commands.")
+    admin_sub = admin_parser.add_subparsers(dest="admin_command", metavar="<command>")
+    bootstrap_parser = admin_sub.add_parser(
+        "bootstrap",
+        help="Create a tenant/user/membership if absent and issue a one-time invite URL.",
+    )
+    bootstrap_parser.add_argument("--tenant", required=True, help="Tenant slug.")
+    bootstrap_parser.add_argument("--email", required=True, help="Invitee email address.")
+    bootstrap_parser.add_argument(
+        "--role",
+        default="owner",
+        choices=("owner", "operator", "viewer"),
+        help="Membership role (default: owner).",
+    )
+    bootstrap_parser.add_argument("--display-name", default=None, help="User display name.")
     return parser
 
 
@@ -44,5 +59,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "doctor":
         print(DOCTOR_PLACEHOLDER)
         return 0
+    if args.command == "admin":
+        if args.admin_command == "bootstrap":
+            from larcombe_core.auth.bootstrap import bootstrap
+
+            try:
+                result = bootstrap(
+                    tenant_slug=args.tenant,
+                    email=args.email,
+                    role=args.role,
+                    display_name=args.display_name,
+                )
+            except (ValueError, RuntimeError) as exc:
+                print(f"larcombe admin bootstrap: {exc}", file=sys.stderr)
+                return 1
+            # The raw invite token is printed once and never stored or logged.
+            print(result["invite_url"])
+            return 0
+        print("usage: larcombe admin bootstrap --tenant <slug> --email <address>", file=sys.stderr)
+        return 2
     parser.print_help()
     return 0
