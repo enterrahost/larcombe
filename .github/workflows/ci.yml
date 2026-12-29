@@ -37,6 +37,8 @@ jobs:
       # Ephemeral CI-only database. Tests must never use a real database.
       TEST_DATABASE_URL: postgresql+psycopg://larcombe:larcombe_test_password@localhost:5432/larcombe_test
       DATABASE_URL: postgresql+psycopg://larcombe:larcombe_test_password@localhost:5432/larcombe_test
+      # CI-only RLS runtime role (NOSUPERUSER, NOBYPASSRLS), created below before tests.
+      TEST_APP_DATABASE_URL: postgresql+psycopg://larcombe_app:larcombe_app_ci_password@localhost:5432/larcombe_test
 
     steps:
       # This repository uses SHA-256 object IDs; checkout support for them
@@ -57,6 +59,14 @@ jobs:
 
       - name: Lint
         run: uv run ruff check .
+
+      - name: Create runtime database role (RLS tests)
+        run: |
+          psql "postgresql://larcombe:larcombe_test_password@localhost:5432/larcombe_test" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE larcombe_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD 'larcombe_app_ci_password';
+          GRANT CONNECT ON DATABASE larcombe_test TO larcombe_app;
+          GRANT USAGE ON SCHEMA public TO larcombe_app;
+          SQL
 
       - name: Test
         run: uv run pytest -q

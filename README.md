@@ -16,7 +16,8 @@ first-party modules are `can-spam` (default) and `popia` (strict opt-in).
 See `docs/popia-tenant-control-plane.md` for
 the binding product rules.
 
-**Status:** G0 (repository, tooling, CI). No release exists yet. For the gate
+**Status:** Gates G0 (repository, tooling, CI) and G1 (schema, tenancy,
+encryption v0) are complete; no release exists yet. For the gate
 sequence and current sign-off state see
 [IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md)
 and [docs/checkpoints-log.md](docs/checkpoints-log.md).
