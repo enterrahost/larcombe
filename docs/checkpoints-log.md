@@ -4,12 +4,12 @@
 >
 > Every gate also needs: **comments reviewed** (`docs/CODING-CONVENTIONS.md` §1) and **commit messages reviewed** (§2 — brief, human, non-revealing). Add a line in the gate notes: `comments ok; commits ok`.
 
-## G0 — 2026-12-29 — commit COMMIT_G0
+## G0 — 2026-12-29 — commit 3019be41323e5df1f0e89691152917211dfe9aa90d78d587f9a1b0c4083aadec
 - [x] clean-clone install — fresh clone in a clean virtual environment with `uv sync --all-packages --dev --locked` on managed Python 3.12.16; `uv lock --check` OK; working tree clean. GitHub Actions installs from a clean runner too.
 - [x] `pytest -m gate_g0 -q` → 12 passed (independent clean-clone verification; full suite also 12 passed; no skips/xfails)
 - [x] `ruff check` pass; CI green — `ruff check .` all checks passed; GitHub Actions CI completed successfully on the signed-off tree
 - [x] `python -m larcombe_core --version` → `larcombe 0.1.0` (console script `larcombe --version` matches; `larcombe doctor` prints `not implemented yet`)
-Date: 2026-12-29 Commit: COMMIT_G0 Manual: independent clean-clone verification (tests, ruff, CLI, metadata, secret hygiene); architecture and attribution review; GitHub Actions CI green. comments ok; commits ok.
+Date: 2026-12-29 Commit: 3019be41323e5df1f0e89691152917211dfe9aa90d78d587f9a1b0c4083aadec Manual: independent clean-clone verification (tests, ruff, CLI, metadata, secret hygiene); architecture and attribution review; GitHub Actions CI green. comments ok; commits ok.
 Notes: G0.1–G0.6 complete. ADR 0001 records the `larcombe.compliance` entry-point namespace. Branch protection on `main` requires the `lint and test` status check. CI uses `actions/checkout` v7 because the repository uses SHA-256 object IDs, which require checkout v6.1 or later.
 
 ## G1 — schema, tenancy, encryption v0
