@@ -37,7 +37,12 @@ def test_audit_insert_shares_the_transaction_with_the_change(
     with Session(owner_engine) as session:
         bind_tenant(session, tenant)
         assert session.get(AuditLog, audit_id) is None
-        assert session.execute(text("SELECT count(*) FROM contacts")).scalar() == 0
+        assert (
+            session.execute(
+                text("SELECT count(*) FROM contacts WHERE tenant_id = :t"), {"t": tenant}
+            ).scalar()
+            == 0
+        )
         session.rollback()
     with Session(owner_engine) as session:
         repo = tenant_repository(session, tenant, cipher=cipher)
@@ -157,7 +162,7 @@ def test_app_role_can_insert_tenant_and_global_audit_rows(
         assert session.get(AuditLog, tenant_audit_id) is not None
         assert session.get(AuditLog, global_id) is None
         session.rollback()
-    with Session(owner_engine) as session:
+    with Session(app_engine) as session:
         bind_tenant(session, tenant)
         visible = set(session.execute(text("SELECT id FROM audit_log")).scalars().all())
         assert tenant_audit_id in visible
@@ -189,8 +194,9 @@ def test_policy_attach_writes_audit_row_without_plaintext(
         rows = session.execute(
             text(
                 "SELECT action, before_json, after_json FROM audit_log "
-                "WHERE action = 'list.policy_attach'"
-            )
+                "WHERE tenant_id = :t AND action = 'list.policy_attach'"
+            ),
+            {"t": tenant},
         ).all()
         assert rows
         for row in rows:

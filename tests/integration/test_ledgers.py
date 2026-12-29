@@ -1169,8 +1169,10 @@ def test_ledger_transitions_and_alias_changes_append_compliance_history(
         actions = session.execute(
             text(
                 "SELECT action FROM audit_log WHERE action IN "
-                "('company_alias.create', 'company_alias.deactivate')"
-            )
+                "('company_alias.create', 'company_alias.deactivate') "
+                "AND tenant_id = :t"
+            ),
+            {"t": tenant},
         ).scalars().all()
         assert sorted(actions) == ["company_alias.create", "company_alias.deactivate"]
         session.commit()
