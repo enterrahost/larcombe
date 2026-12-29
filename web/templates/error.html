@@ -1,26 +1,48 @@
 {% extends "base.html" %}
 {% set code = status_code|default(500) %}
+{% set reasons = {
+  'policy_downgrade_refused': ('Policy change refused', 'This list already has a stricter policy. Choose a policy with the same or higher strictness; a lower one is never allowed.'),
+  'policy_clear_refused': ('Policy change refused', 'A list that has a policy cannot have it cleared. Choose an equal or stricter policy instead.'),
+  'policy_disabled': ('Policy unavailable', 'That policy is disabled and cannot be assigned or edited.'),
+  'policy_in_use': ('Policy is still in use', 'A list still uses this policy. Move that list to an equal or stricter policy before disabling it.'),
+  'policy_name_exists': ('Name already in use', 'A policy with that name already exists. Choose a different name.'),
+  'module_unavailable': ('Policy type unavailable', 'The compliance module for this policy is not available. Nothing was changed.'),
+  'invalid_policy_config': ('Check the policy fields', 'Some policy fields are missing or invalid. Nothing was changed.'),
+  'validation_failed': ('Check the fields', 'Some fields need attention. Nothing was changed.'),
+  'list_has_campaigns': ('List is still in use', 'A campaign still uses this list, so it cannot be deleted.'),
+  'contact_has_messages': ('Contact has message history', 'Messages still reference this contact, so it cannot be deleted.'),
+  'contact_exists': ('Contact already exists', 'A contact with that email address already exists in this workspace.'),
+  'contact_not_found': ('Contact not found', 'That contact was not found in this workspace.'),
+  'invalid_header': ('The CSV header is not valid', 'Use one header row with email required and only first_name, last_name, company and country as optional columns. Nothing was imported.'),
+  'file_too_large': ('The file is too large', 'A CSV file must be 2 MiB or smaller. Nothing was imported.'),
+  'file_required': ('Choose a CSV file', 'Select one CSV file to import.'),
+  'too_many_rows': ('Too many rows', 'A CSV file can contain at most 500 data rows. Nothing was imported.'),
+  'invalid_encoding': ('The file is not valid UTF-8', 'Save the CSV as UTF-8 and try again. Nothing was imported.'),
+  'invalid_csv': ('The CSV could not be read', 'Check the quoting and line endings, then try again. Nothing was imported.'),
+  'csrf_failed': ('Your page has expired', 'Reload the page and try again.'),
+  'bad_origin': ('Your page has expired', 'Reload the page and try again.')
+} %}
+{% set reason = reasons.get(error|default(''), none) %}
 {% block title %}{{ code }} · Larcombe{% endblock %}
 {% block page_id %}error{% endblock %}
 {% block content %}
 <div data-lc-component="auth-shell">
   <section data-lc-component="card" data-lc-variant="auth">
     <p data-lc-component="eyebrow">Error {{ code }}</p>
-    {% if code == 403 %}
+    {% if reason %}
+      <h1 data-lc-component="heading" data-lc-level="1">{{ reason[0] }}</h1>
+      <p data-lc-component="muted">{{ reason[1] }}</p>
+    {% elif code == 403 %}
       <h1 data-lc-component="heading" data-lc-level="1">Access denied</h1>
-      <p data-lc-component="muted">You do not have access to this page.</p>
+      <p data-lc-component="muted">{% if message is defined and message %}{{ message }}{% else %}You do not have access to this page.{% endif %}</p>
     {% elif code == 404 %}
       <h1 data-lc-component="heading" data-lc-level="1">Page not found</h1>
       <p data-lc-component="muted">That page does not exist or is no longer available.</p>
     {% else %}
       <h1 data-lc-component="heading" data-lc-level="1">Something went wrong</h1>
-      <p data-lc-component="muted">We could not complete that request. Try again in a moment.</p>
+      <p data-lc-component="muted">{% if message is defined and message %}{{ message }}{% else %}We could not complete that request. Try again in a moment.{% endif %}</p>
     {% endif %}
-    {% if authenticated %}
-      <a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('home') }}">Return to the portal</a>
-    {% else %}
-      <a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('login') }}">Go to sign in</a>
-    {% endif %}
+    <a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('home') }}">Go back to Larcombe</a>
   </section>
 </div>
 {% endblock %}

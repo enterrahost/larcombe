@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% set r = report|default({}) %}
+{% set c = counts|default(r) %}
+{% set total_n = c.total_rows|default(0) %}
+{% set accepted_n = c.accepted|default(0) %}
+{% set duplicate_n = c.duplicates|default(0) %}
+{% set rejected_n = c.rejected|default(0) %}
+{% set report_rows = r.rows|default([]) %}
+{% set status_labels = {'accepted': 'Accepted', 'duplicate': 'Duplicate', 'rejected': 'Rejected'} %}
+{% set status_variants = {'accepted': 'success', 'duplicate': 'warning', 'rejected': 'danger'} %}
+{% set reason_labels = {
+  'malformed_row': 'Wrong number of columns',
+  'invalid_email': 'Invalid or missing email',
+  'invalid_country': 'Country must be two letters',
+  'field_too_long': 'A field is too long',
+  'duplicate_existing': 'Already in contacts',
+  'duplicate_in_file': 'Repeated in this file'
+} %}
+{% block title %}Import report · {{ list.name }} · Larcombe{% endblock %}
+{% block page_id %}import-report{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('list_detail', list_id=list.id) }}">{{ list.name }}</a></p>
+    <h1 data-lc-component="heading" data-lc-level="1">Import report</h1>
+    <p data-lc-component="muted">Every row in the file was checked. Accepted rows were added to this list; duplicates and rejected rows were skipped.</p>
+  </header>
+
+  <dl data-lc-component="stats">
+    <div data-lc-import-stat="total"><dt>Rows in file</dt><dd>{{ total_n }}</dd></div>
+    <div data-lc-import-stat="accepted"><dt>Accepted</dt><dd>{{ accepted_n }}</dd></div>
+    <div data-lc-import-stat="duplicates"><dt>Duplicates skipped</dt><dd>{{ duplicate_n }}</dd></div>
+    <div data-lc-import-stat="rejected"><dt>Rejected</dt><dd>{{ rejected_n }}</dd></div>
+  </dl>
+
+  <p data-lc-component="alert" data-lc-variant="info">The file was processed in memory and is not stored. This report is not saved either, so copy anything you need before leaving this page.</p>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Rows</h2>
+      <span data-lc-component="count">{{ report_rows|length }} shown</span>
+    </div>
+    {% if report_rows %}
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table" data-lc-import-rows>
+        <thead>
+          <tr><th>Row</th><th>Email</th><th>Status</th><th>Reason</th></tr>
+        </thead>
+        <tbody>
+          {% for row in report_rows %}
+          <tr data-lc-import-row="{{ row.row }}" data-lc-import-status="{{ row.status }}">
+            <td>{{ row.row }}</td>
+            <td>{{ row.email }}</td>
+            <td><span data-lc-component="badge" data-lc-variant="{{ status_variants.get(row.status, 'info') }}">{{ status_labels.get(row.status, row.status) }}</span></td>
+            <td>{% if row.reason %}{{ reason_labels.get(row.reason, 'Rejected') }}{% else %}<span data-lc-component="muted">—</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p data-lc-component="empty">The file had a header row but no data rows, so nothing was imported.</p>
+    {% endif %}
+  </section>
+
+  <div data-lc-component="form-actions">
+    <a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('list_detail', list_id=list.id) }}">Back to list</a>
+  </div>
+</div>
+{% endblock %}

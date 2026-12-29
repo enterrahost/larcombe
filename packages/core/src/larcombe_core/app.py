@@ -12,7 +12,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
 import qrcode
@@ -21,12 +21,12 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import create_engine, select, text, update
+from sqlalchemy import and_, create_engine, select, text, update
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from larcombe_core import clock
+from larcombe_core import clock, g3
 from larcombe_core.audit import write_audit
 from larcombe_core.auth import passkey as passkey_lib
 from larcombe_core.auth import recovery, totp
@@ -44,9 +44,20 @@ from larcombe_core.auth.security import (
     tokens_match,
 )
 from larcombe_core.auth.utils import mask_email
+from larcombe_core.compliance import modules as compliance_modules
 from larcombe_core.config import Settings
 from larcombe_core.crypto import FieldCipher
-from larcombe_core.db.models import Membership, Tenant, User
+from larcombe_core.db.models import (
+    Campaign,
+    CompliancePolicy,
+    Contact,
+    List,
+    ListMembership,
+    Membership,
+    Message,
+    Tenant,
+    User,
+)
 from larcombe_core.db.models_auth import (
     AuthChallenge,
     AuthSession,
@@ -56,6 +67,7 @@ from larcombe_core.db.models_auth import (
     RecoveryCode,
     TotpSecret,
 )
+from larcombe_core.db.repository import tenant_repository
 from larcombe_core.services.identity import find_user_by_email
 
 CSP = (
@@ -85,6 +97,7 @@ class AuthError(Exception):
         message: str | None = None,
         force_html: bool = False,
         next_url: str | None = None,
+        fields: list[str] | None = None,
     ) -> None:
         super().__init__(code)
         self.status_code = status_code
@@ -92,6 +105,7 @@ class AuthError(Exception):
         self.message = message
         self.force_html = force_html
         self.next_url = next_url
+        self.fields = fields
 
 
 @dataclass
@@ -136,13 +150,15 @@ def _is_pending_allowed(path: str) -> bool:
 def _wants_html(request: Request, exc: AuthError | None = None) -> bool:
     if exc is not None and exc.force_html:
         return True
+    accept = request.headers.get("accept", "")
+    if "application/json" in accept and "text/html" not in accept:
+        return False
     content_type = request.headers.get("content-type", "")
     if request.method not in ("GET", "HEAD") and (
         content_type.startswith("application/x-www-form-urlencoded")
         or content_type.startswith("multipart/form-data")
     ):
         return True
-    accept = request.headers.get("accept", "")
     if request.method in ("GET", "HEAD"):
         # A browser navigation (or a client without an explicit Accept header)
         # is treated as an HTML request; JSON callers must ask for JSON.
@@ -390,8 +406,18 @@ async def require_csrf(
 
     Returns the parsed JSON/form payload for the route to reuse.
     """
+    return await verify_csrf(request, auth=auth, data=await _payload(request))
+
+
+async def verify_csrf(
+    request: Request, *, auth: AuthContext | None, data: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate Origin/Fetch-Metadata and CSRF for an already-parsed payload.
+
+    Multipart import parses its form once and passes the string fields here;
+    everything else uses ``require_csrf`` which parses first.
+    """
     cfg: RuntimeConfig = request.app.state.cfg
-    data = await _payload(request)
     if not origin_allowed(
         request.headers.get("origin"),
         request.headers.get("sec-fetch-site"),
@@ -1064,14 +1090,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "user_display_name": None,
                 "status_code": exc.status_code,
                 "message": exc.message or "Request could not be completed.",
+                "error": exc.code,
             }
             response = templates.TemplateResponse(
                 request, "error.html", context, status_code=exc.status_code
             )
             response.headers["Cache-Control"] = "no-store"
             return response
+        error_body: dict[str, Any] = {"error": exc.code}
+        if exc.fields:
+            error_body["fields"] = exc.fields
         return JSONResponse(
-            {"error": exc.code},
+            error_body,
             status_code=exc.status_code,
             headers={"Cache-Control": "no-store"},
         )
@@ -2378,5 +2408,1527 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = _redirect(request, "/login")
         _clear_cookies(response, cfg)
         return response
+
+    # --------------------------------------------------------------- G3 helpers
+    def _g3_prefers_json(request: Request) -> bool:
+        content_type = request.headers.get("content-type", "")
+        accept = request.headers.get("accept", "")
+        if "application/json" in accept and "text/html" not in accept:
+            return True
+        return content_type.startswith("application/json")
+
+    def _g3_step_up(
+        request: Request,
+        auth: AuthContext,
+        payload: dict[str, Any],
+        default_path: str,
+    ) -> None:
+        """Enforce step-up for sensitive G3 posts, returning to a safe same-origin page."""
+        cfg = request.app.state.cfg
+        next_url: str | None = None
+        candidate = payload.get("next")
+        if isinstance(candidate, str):
+            safe = _safe_next_url(candidate)
+            if safe is not None and (
+                not cfg.root_path
+                or safe == cfg.root_path
+                or safe.startswith(cfg.root_path + "/")
+            ):
+                next_url = safe
+        if next_url is None:
+            next_url = f"{cfg.root_path}{default_path}"
+        if (
+            auth.enrolment_pending
+            or auth.elevated_until is None
+            or clock.now() >= auth.elevated_until
+        ):
+            raise AuthError(
+                403,
+                "step_up_required",
+                message="Confirm your identity to continue.",
+                next_url=next_url,
+            )
+
+    def _g3_page_url(request: Request, path: str, page: int, **params: Any) -> str:
+        cfg = request.app.state.cfg
+        query: dict[str, Any] = {"page": page}
+        for key, value in params.items():
+            if value is not None and value != "":
+                query[key] = value
+        return f"{cfg.root_path}{path}?{urlencode(query)}"
+
+    def _g3_pagination(
+        request: Request, total: int, size: int, path: str, **params: Any
+    ) -> dict[str, Any]:
+        info = g3.clamp_pagination(request.query_params.get("page"), total, size)
+        info["prev_url"] = (
+            _g3_page_url(request, path, info["page"] - 1, **params)
+            if info["page"] > 1
+            else None
+        )
+        info["next_url"] = (
+            _g3_page_url(request, path, info["page"] + 1, **params)
+            if info["page"] < info["pages"]
+            else None
+        )
+        return info
+
+    def _g3_audit(
+        db: Session,
+        request: Request,
+        auth: AuthContext,
+        action: str,
+        *,
+        target_type: str,
+        target_id: str,
+        before: dict[str, Any] | None = None,
+        after: dict[str, Any] | None = None,
+    ) -> None:
+        write_audit(
+            db,
+            tenant_id=auth.tenant_id,
+            actor_type="user",
+            actor_id=str(auth.user_id),
+            action=action,
+            target_type=target_type,
+            target_id=target_id,
+            before=before,
+            after=after,
+            ip=_request_ip(request),
+            user_agent=_user_agent(request),
+        )
+
+    def _g3_ok(body: dict[str, Any], status_code: int = 200) -> JSONResponse:
+        payload: dict[str, Any] = {"ok": True}
+        payload.update(body)
+        return JSONResponse(
+            payload, status_code=status_code, headers={"Cache-Control": "no-store"}
+        )
+
+    def _g3_modules() -> list[dict[str, Any]]:
+        return [meta.as_dict() for meta in compliance_modules.available_modules().values()]
+
+    def _g3_policy_dict(
+        policy: CompliancePolicy, *, list_count: int | None = None
+    ) -> dict[str, Any]:
+        return {
+            "id": str(policy.id),
+            "name": policy.name,
+            "module_id": policy.module_id,
+            "module_version": policy.module_version,
+            "module_contract_version": policy.module_contract_version,
+            "strictness": policy.strictness,
+            "sticky_mark": policy.sticky_mark,
+            "disabled": policy.disabled_at is not None,
+            "list_count": list_count,
+        }
+
+    def _g3_assignable_policies(repo: Any) -> list[dict[str, Any]]:
+        available = compliance_modules.available_modules()
+        rows = repo.all(CompliancePolicy, CompliancePolicy.disabled_at.is_(None))
+        result: list[dict[str, Any]] = []
+        for policy in rows:
+            meta = available.get(policy.module_id)
+            if meta is not None and meta.version == policy.module_version:
+                result.append(_g3_policy_dict(policy))
+        result.sort(key=lambda item: (item["name"].lower(), item["id"]))
+        return result
+
+    def _g3_list_dict(
+        repo: Any,
+        list_row: List,
+        *,
+        policy: CompliancePolicy | None = None,
+        member_count: int | None = None,
+    ) -> dict[str, Any]:
+        if policy is None and list_row.policy_id is not None:
+            policy = repo.get(CompliancePolicy, list_row.policy_id)
+        if member_count is None:
+            member_count = repo.count(
+                ListMembership, ListMembership.list_id == list_row.id
+            )
+        return {
+            "id": str(list_row.id),
+            "name": list_row.name,
+            "policy_id": str(list_row.policy_id) if list_row.policy_id else None,
+            "policy_name": policy.name if policy is not None else None,
+            "policy": _g3_policy_dict(policy) if policy is not None else None,
+            "module_id": policy.module_id if policy is not None else None,
+            "module_version": policy.module_version if policy is not None else None,
+            "strictness": policy.strictness if policy is not None else None,
+            "sticky_mark": policy.sticky_mark if policy is not None else None,
+            "member_count": member_count,
+        }
+
+    def _g3_contact_dict(cipher: FieldCipher, contact: Contact) -> dict[str, Any]:
+        def decrypt(value: bytes | None, column: str) -> str | None:
+            if value is None:
+                return None
+            return cipher.decrypt(
+                value,
+                tenant_id=contact.tenant_id,
+                table="contacts",
+                column=column,
+                row_id=contact.id,
+            )
+
+        return {
+            "id": str(contact.id),
+            "contact_id": str(contact.id),
+            "email": decrypt(contact.email_enc, "email_enc"),
+            "first_name": decrypt(contact.first_name_enc, "first_name_enc"),
+            "last_name": decrypt(contact.last_name_enc, "last_name_enc"),
+            "company": decrypt(contact.company_enc, "company_enc"),
+            "country": contact.country,
+        }
+
+    def _g3_contact_by_email(
+        repo: Any, cipher: FieldCipher, email: str
+    ) -> Contact | None:
+        return repo.session.scalar(
+            repo.select(Contact, Contact.email_hash == cipher.email_hash(email)).limit(1)
+        )
+
+    # ------------------------------------------------------------------- lists
+    @app.get("/lists", name="lists_index")
+    def lists_index(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            total = repo.count(List)
+            info = _g3_pagination(request, total, g3.PAGE_SIZE_LISTS, "/lists")
+            rows = db.scalars(
+                select(List)
+                .where(List.tenant_id == repo.tenant_id)
+                .order_by(List.created_at, List.id)
+                .offset(info["offset"])
+                .limit(info["limit"])
+            ).all()
+            lists = [_g3_list_dict(repo, row) for row in rows]
+            policies = _g3_assignable_policies(repo)
+        return _render(
+            request,
+            "lists/index.html",
+            auth=auth,
+            page_title="Lists",
+            notice=g3.safe_notice(request.query_params.get("notice")),
+            lists=lists,
+            policies=policies,
+            **info,
+        )
+
+    @app.post("/lists", name="list_create")
+    async def list_create(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        name, name_errors = g3.validate_name(payload.get("name"))
+        if name_errors or name is None:
+            raise AuthError(
+                422, "validation_failed", message="Check the list name.",
+                fields=["name"],
+            )
+        policy_raw = payload.get("policy_id")
+        policy_uuid: UUID | None = None
+        if isinstance(policy_raw, str) and policy_raw.strip():
+            policy_uuid = _parse_uuid(policy_raw.strip())
+            if policy_uuid is None:
+                raise AuthError(404, "not_found", message="Not found.")
+        elif policy_raw not in (None, ""):
+            raise AuthError(404, "not_found", message="Not found.")
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            policy: CompliancePolicy | None = None
+            if policy_uuid is not None:
+                policy = repo.get(CompliancePolicy, policy_uuid)
+                if policy is None:
+                    raise AuthError(404, "not_found", message="Not found.")
+                if policy.disabled_at is not None:
+                    raise AuthError(
+                        409, "policy_disabled", message="That policy is disabled."
+                    )
+                if (
+                    compliance_modules.get_module_metadata(
+                        policy.module_id, version=policy.module_version
+                    )
+                    is None
+                ):
+                    raise AuthError(
+                        422,
+                        "module_unavailable",
+                        message="That compliance module is not available.",
+                    )
+            list_row = repo.add_list(name)
+            if policy is not None:
+                repo.attach_policy(
+                    list_row.id,
+                    policy.id,
+                    actor_type="user",
+                    actor_id=auth.user_id,
+                    ip=_request_ip(request),
+                    user_agent=_user_agent(request),
+                )
+            _g3_audit(
+                db, request, auth, "list.create",
+                target_type="list", target_id=str(list_row.id),
+                after={
+                    "list_id": str(list_row.id),
+                    "policy_id": str(policy.id) if policy is not None else None,
+                },
+            )
+            db.commit()
+            body = _g3_list_dict(repo, list_row, policy=policy, member_count=0)
+        if wants_json:
+            return _g3_ok({"id": body["id"], "list": body}, status_code=201)
+        return _redirect(request, f"/lists/{body['id']}?notice=created")
+
+    @app.get("/lists/{list_id}", name="list_detail")
+    def list_detail(
+        request: Request, list_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        list_uuid = _parse_uuid(list_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            list_row = repo.get(List, list_uuid) if list_uuid is not None else None
+            if list_row is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            policy = (
+                repo.get(CompliancePolicy, list_row.policy_id)
+                if list_row.policy_id is not None
+                else None
+            )
+            total = repo.count(ListMembership, ListMembership.list_id == list_row.id)
+            info = _g3_pagination(
+                request, total, g3.PAGE_SIZE_MEMBERS, f"/lists/{list_row.id}"
+            )
+            member_rows = db.scalars(
+                select(Contact)
+                .join(
+                    ListMembership,
+                    and_(
+                        ListMembership.tenant_id == Contact.tenant_id,
+                        ListMembership.contact_id == Contact.id,
+                    ),
+                )
+                .where(
+                    ListMembership.tenant_id == repo.tenant_id,
+                    ListMembership.list_id == list_row.id,
+                )
+                .order_by(Contact.created_at, Contact.id)
+                .offset(info["offset"])
+                .limit(info["limit"])
+            ).all()
+            members = [_g3_contact_dict(cipher, row) for row in member_rows]
+            list_dict = _g3_list_dict(
+                repo, list_row, policy=policy, member_count=total
+            )
+            policies = _g3_assignable_policies(repo)
+        return _render(
+            request,
+            "lists/detail.html",
+            auth=auth,
+            page_title=list_dict["name"],
+            notice=g3.safe_notice(request.query_params.get("notice")),
+            list=list_dict,
+            policy=(
+                _g3_policy_dict(policy) if policy is not None else None
+            ),
+            members=members,
+            policies=policies,
+            **info,
+        )
+
+    @app.post("/lists/{list_id}/rename", name="list_rename")
+    async def list_rename(
+        request: Request, list_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        name, name_errors = g3.validate_name(payload.get("name"))
+        if name_errors or name is None:
+            raise AuthError(
+                422, "validation_failed", message="Check the list name.",
+                fields=["name"],
+            )
+        list_uuid = _parse_uuid(list_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            list_row = repo.get(List, list_uuid) if list_uuid is not None else None
+            if list_row is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            repo.update(List, list_row.id, name=name, updated_at=clock.now())
+            db.refresh(list_row)
+            _g3_audit(
+                db, request, auth, "list.rename",
+                target_type="list", target_id=str(list_row.id),
+                after={"list_id": str(list_row.id)},
+            )
+            db.commit()
+            body = _g3_list_dict(repo, list_row)
+        if wants_json:
+            return _g3_ok({"id": body["id"], "list": body})
+        return _redirect(request, f"/lists/{body['id']}?notice=renamed")
+
+    @app.post("/lists/{list_id}/policy", name="list_policy")
+    async def list_policy(
+        request: Request, list_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        _g3_step_up(request, auth, payload, f"/lists/{list_id}")
+        list_uuid = _parse_uuid(list_id)
+        requested_raw = payload.get("policy_id")
+        if isinstance(requested_raw, str):
+            requested_raw = requested_raw.strip() or None
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            list_row = repo.get(List, list_uuid) if list_uuid is not None else None
+            if list_row is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            current = (
+                repo.get(CompliancePolicy, list_row.policy_id)
+                if list_row.policy_id is not None
+                else None
+            )
+            current_policy_id = str(current.id) if current is not None else None
+            current_strictness = current.strictness if current is not None else None
+
+            def refuse(code: str, status: int, message: str) -> None:
+                _g3_audit(
+                    db, request, auth, "list.policy_change_refused",
+                    target_type="list", target_id=str(list_row.id),
+                    before={
+                        "policy_id": current_policy_id,
+                        "strictness": current_strictness,
+                    },
+                    after={
+                        "list_id": str(list_row.id),
+                        "policy_id": current_policy_id,
+                        "requested_policy_id": (
+                            str(requested_raw)
+                            if isinstance(requested_raw, str)
+                            else None
+                        ),
+                        "strictness": current_strictness,
+                        "reason_code": code,
+                    },
+                )
+                db.commit()
+                raise AuthError(status, code, message=message)
+
+            if requested_raw is None:
+                if current is not None:
+                    refuse(
+                        "policy_clear_refused",
+                        409,
+                        "A policy cannot be removed from a list.",
+                    )
+                db.commit()
+                body = _g3_list_dict(repo, list_row, policy=None)
+                if wants_json:
+                    return _g3_ok({"id": body["id"], "list": body})
+                return _redirect(
+                    request, f"/lists/{body['id']}?notice=policy_changed"
+                )
+            if not isinstance(requested_raw, str):
+                raise AuthError(404, "not_found", message="Not found.")
+            policy_uuid = _parse_uuid(requested_raw)
+            policy = (
+                repo.get(CompliancePolicy, policy_uuid)
+                if policy_uuid is not None
+                else None
+            )
+            if policy is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            if policy.disabled_at is not None:
+                refuse(
+                    "policy_disabled", 409, "That policy is disabled."
+                )
+            if (
+                compliance_modules.get_module_metadata(
+                    policy.module_id, version=policy.module_version
+                )
+                is None
+            ):
+                refuse(
+                    "module_unavailable",
+                    422,
+                    "That compliance module is not available.",
+                )
+            if (
+                current is not None
+                and current.id != policy.id
+                and policy.strictness < current.strictness
+            ):
+                refuse(
+                    "policy_downgrade_refused",
+                    409,
+                    "A list policy cannot be downgraded to a less strict policy.",
+                )
+            repo.attach_policy(
+                list_row.id,
+                policy.id,
+                actor_type="user",
+                actor_id=auth.user_id,
+                ip=_request_ip(request),
+                user_agent=_user_agent(request),
+            )
+            db.commit()
+            body = _g3_list_dict(repo, list_row, policy=policy)
+        if wants_json:
+            return _g3_ok({"id": body["id"], "list": body})
+        return _redirect(request, f"/lists/{body['id']}?notice=policy_changed")
+
+    @app.get("/lists/{list_id}/delete", name="list_delete_confirm")
+    def list_delete_confirm(
+        request: Request, list_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        list_uuid = _parse_uuid(list_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            list_row = repo.get(List, list_uuid) if list_uuid is not None else None
+            if list_row is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            list_dict = _g3_list_dict(repo, list_row)
+        return _render(
+            request,
+            "lists/delete_confirm.html",
+            auth=auth,
+            page_title="Delete list",
+            list=list_dict,
+            notice=None,
+        )
+
+    @app.post("/lists/{list_id}/delete", name="list_delete")
+    async def list_delete(
+        request: Request, list_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        _g3_step_up(request, auth, payload, f"/lists/{list_id}/delete")
+        list_uuid = _parse_uuid(list_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            list_row = repo.get(List, list_uuid) if list_uuid is not None else None
+            if list_row is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            member_count = repo.count(
+                ListMembership, ListMembership.list_id == list_row.id
+            )
+            policy_id = str(list_row.policy_id) if list_row.policy_id else None
+            campaign_count = repo.count(Campaign, Campaign.list_id == list_row.id)
+            if campaign_count > 0:
+                _g3_audit(
+                    db, request, auth, "list.delete_refused",
+                    target_type="list", target_id=str(list_row.id),
+                    after={
+                        "list_id": str(list_row.id),
+                        "member_count": member_count,
+                        "policy_id": policy_id,
+                        "reason_code": "list_has_campaigns",
+                    },
+                )
+                db.commit()
+                raise AuthError(
+                    409,
+                    "list_has_campaigns",
+                    message="This list is used by a campaign and cannot be deleted.",
+                )
+            list_id_str = str(list_row.id)
+            repo.delete(List, list_row.id)
+            _g3_audit(
+                db, request, auth, "list.delete",
+                target_type="list", target_id=list_id_str,
+                after={
+                    "list_id": list_id_str,
+                    "member_count": member_count,
+                    "policy_id": policy_id,
+                },
+            )
+            db.commit()
+        if wants_json:
+            return _g3_ok({"id": list_id_str, "deleted": True})
+        return _redirect(request, "/lists?notice=deleted")
+
+    @app.post("/lists/{list_id}/members", name="list_member_add")
+    async def list_member_add(
+        request: Request, list_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        list_uuid = _parse_uuid(list_id)
+        contact_id_raw = payload.get("contact_id")
+        email_raw = payload.get("email")
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            list_row = repo.get(List, list_uuid) if list_uuid is not None else None
+            if list_row is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            contact: Contact | None = None
+            if isinstance(contact_id_raw, str) and contact_id_raw.strip():
+                contact_uuid = _parse_uuid(contact_id_raw.strip())
+                contact = (
+                    repo.get(Contact, contact_uuid)
+                    if contact_uuid is not None
+                    else None
+                )
+            elif isinstance(email_raw, str) and email_raw.strip():
+                email = g3.validate_email(email_raw)
+                if email is not None:
+                    contact = _g3_contact_by_email(repo, cipher, email)
+            else:
+                raise AuthError(
+                    422,
+                    "validation_failed",
+                    message="Choose a contact to add.",
+                    fields=["contact_id"],
+                )
+            if contact is None:
+                raise AuthError(
+                    404, "contact_not_found", message="Contact not found."
+                )
+            existing = db.scalar(
+                select(ListMembership.list_id).where(
+                    ListMembership.tenant_id == repo.tenant_id,
+                    ListMembership.list_id == list_row.id,
+                    ListMembership.contact_id == contact.id,
+                )
+            )
+            if existing is not None:
+                if wants_json:
+                    return _g3_ok(
+                        {"id": str(list_row.id), "already_member": True}
+                    )
+                return _redirect(
+                    request, f"/lists/{list_row.id}?notice=already_member"
+                )
+            repo.add_list_member(
+                list_row.id,
+                contact.id,
+                actor_type="user",
+                actor_id=auth.user_id,
+            )
+            list_id_str = str(list_row.id)
+            contact_id_str = str(contact.id)
+            _g3_audit(
+                db, request, auth, "list.member_added",
+                target_type="list", target_id=str(list_row.id),
+                after={
+                    "list_id": str(list_row.id),
+                    "contact_id": str(contact.id),
+                    "email_hash": contact.email_hash,
+                },
+            )
+            db.commit()
+        if wants_json:
+            return _g3_ok(
+                {"id": list_id_str, "contact_id": contact_id_str}
+            )
+        return _redirect(request, f"/lists/{list_id_str}?notice=member_added")
+
+    @app.post("/lists/{list_id}/members/{contact_id}/remove", name="list_member_remove")
+    async def list_member_remove(
+        request: Request,
+        list_id: str,
+        contact_id: str,
+        auth: AuthContext = Depends(require_auth),
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        list_uuid = _parse_uuid(list_id)
+        contact_uuid = _parse_uuid(contact_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            list_row = repo.get(List, list_uuid) if list_uuid is not None else None
+            if list_row is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            removed = (
+                repo.remove_list_member(list_row.id, contact_uuid)
+                if contact_uuid is not None
+                else 0
+            )
+            if not removed:
+                raise AuthError(404, "not_found", message="Not found.")
+            _g3_audit(
+                db, request, auth, "list.member_removed",
+                target_type="list", target_id=str(list_row.id),
+                after={
+                    "list_id": str(list_row.id),
+                    "contact_id": str(contact_uuid),
+                },
+            )
+            db.commit()
+        if wants_json:
+            return _g3_ok({"id": str(list_uuid), "contact_id": str(contact_uuid)})
+        return _redirect(request, f"/lists/{list_uuid}?notice=member_removed")
+
+    # ---------------------------------------------------------------- contacts
+    @app.get("/contacts", name="contacts_index")
+    def contacts_index(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        email_raw = request.query_params.get("email", "") or ""
+        list_id_raw = request.query_params.get("list_id", "") or ""
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            criteria: list[Any] = []
+            if email_raw.strip():
+                email = g3.validate_email(email_raw)
+                if email is None:
+                    criteria.append(Contact.id.is_(None))
+                else:
+                    criteria.append(Contact.email_hash == cipher.email_hash(email))
+            if list_id_raw.strip():
+                filter_list = _parse_uuid(list_id_raw)
+                if filter_list is None:
+                    criteria.append(Contact.id.is_(None))
+                else:
+                    criteria.append(
+                        Contact.id.in_(
+                            select(ListMembership.contact_id).where(
+                                ListMembership.tenant_id == repo.tenant_id,
+                                ListMembership.list_id == filter_list,
+                            )
+                        )
+                    )
+            total = repo.count(Contact, *criteria)
+            info = _g3_pagination(
+                request,
+                total,
+                g3.PAGE_SIZE_CONTACTS,
+                "/contacts",
+                email=email_raw or None,
+                list_id=list_id_raw or None,
+            )
+            rows = db.scalars(
+                repo.select(Contact, *criteria)
+                .order_by(Contact.created_at, Contact.id)
+                .offset(info["offset"])
+                .limit(info["limit"])
+            ).all()
+            contacts = [_g3_contact_dict(cipher, row) for row in rows]
+            lists = [
+                {"id": str(row.id), "name": row.name}
+                for row in db.scalars(
+                    select(List)
+                    .where(List.tenant_id == repo.tenant_id)
+                    .order_by(List.created_at, List.id)
+                ).all()
+            ]
+        return _render(
+            request,
+            "contacts/index.html",
+            auth=auth,
+            page_title="Contacts",
+            notice=g3.safe_notice(request.query_params.get("notice")),
+            contacts=contacts,
+            lists=lists,
+            email_filter=email_raw,
+            list_id_filter=list_id_raw or None,
+            filters={"email": email_raw, "list_id": list_id_raw or None},
+            **info,
+        )
+
+    @app.post("/contacts", name="contact_create")
+    async def contact_create(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        email = g3.validate_email(payload.get("email"))
+        fields, field_errors = g3.normalise_contact_fields(
+            first_name=payload.get("first_name"),
+            last_name=payload.get("last_name"),
+            company=payload.get("company"),
+            country=payload.get("country"),
+        )
+        errors = list(field_errors)
+        if email is None:
+            errors.insert(0, "email")
+        if errors:
+            raise AuthError(
+                422,
+                "validation_failed",
+                message="Check the contact details.",
+                fields=errors,
+            )
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            if _g3_contact_by_email(repo, cipher, email) is not None:
+                raise AuthError(
+                    409,
+                    "contact_exists",
+                    message="A contact with that email already exists.",
+                )
+            contact = repo.add_contact(
+                email=email,
+                first_name=fields["first_name"],
+                last_name=fields["last_name"],
+                company=fields["company"],
+                country=fields["country"],
+            )
+            _g3_audit(
+                db, request, auth, "contact.create",
+                target_type="contact", target_id=str(contact.id),
+                after={
+                    "contact_id": str(contact.id),
+                    "email_hash": contact.email_hash,
+                    "country": contact.country,
+                },
+            )
+            db.commit()
+            body = _g3_contact_dict(cipher, contact)
+        if wants_json:
+            return _g3_ok({"id": body["id"], "contact": body}, status_code=201)
+        return _redirect(request, f"/contacts/{body['id']}/edit?notice=created")
+
+    @app.get("/contacts/{contact_id}/edit", name="contact_edit")
+    def contact_edit(
+        request: Request, contact_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        contact_uuid = _parse_uuid(contact_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            contact = (
+                repo.get(Contact, contact_uuid) if contact_uuid is not None else None
+            )
+            if contact is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            contact_dict = _g3_contact_dict(cipher, contact)
+        return _render(
+            request,
+            "contacts/edit.html",
+            auth=auth,
+            page_title="Edit contact",
+            contact=contact_dict,
+            notice=g3.safe_notice(request.query_params.get("notice")),
+        )
+
+    @app.post("/contacts/{contact_id}", name="contact_update")
+    async def contact_update(
+        request: Request, contact_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        contact_uuid = _parse_uuid(contact_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            contact = (
+                repo.get(Contact, contact_uuid) if contact_uuid is not None else None
+            )
+            if contact is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            current = _g3_contact_dict(cipher, contact)
+            merged = {
+                "first_name": current["first_name"],
+                "last_name": current["last_name"],
+                "company": current["company"],
+                "country": current["country"],
+            }
+            for key in merged:
+                if key in payload:
+                    merged[key] = payload.get(key)
+            fields, errors = g3.normalise_contact_fields(**merged)
+            if errors:
+                raise AuthError(
+                    422,
+                    "validation_failed",
+                    message="Check the contact details.",
+                    fields=errors,
+                )
+            updated_values = {
+                "first_name_enc": repo._encrypt(
+                    fields["first_name"],
+                    table="contacts",
+                    column="first_name_enc",
+                    row_id=contact.id,
+                ),
+                "last_name_enc": repo._encrypt(
+                    fields["last_name"],
+                    table="contacts",
+                    column="last_name_enc",
+                    row_id=contact.id,
+                ),
+                "company_enc": repo._encrypt(
+                    fields["company"],
+                    table="contacts",
+                    column="company_enc",
+                    row_id=contact.id,
+                ),
+                "country": fields["country"],
+                "updated_at": clock.now(),
+            }
+            repo.update(Contact, contact.id, **updated_values)
+            _g3_audit(
+                db, request, auth, "contact.update",
+                target_type="contact", target_id=str(contact.id),
+                before={
+                    "contact_id": str(contact.id),
+                    "email_hash": contact.email_hash,
+                    "country": current["country"],
+                },
+                after={
+                    "contact_id": str(contact.id),
+                    "email_hash": contact.email_hash,
+                    "country": fields["country"],
+                },
+            )
+            db.commit()
+            body = {
+                **current,
+                "first_name": fields["first_name"],
+                "last_name": fields["last_name"],
+                "company": fields["company"],
+                "country": fields["country"],
+            }
+        if wants_json:
+            return _g3_ok({"id": body["id"], "contact": body})
+        return _redirect(request, f"/contacts/{body['id']}/edit?notice=updated")
+
+    @app.get("/contacts/{contact_id}/delete", name="contact_delete_confirm")
+    def contact_delete_confirm(
+        request: Request, contact_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        contact_uuid = _parse_uuid(contact_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            contact = (
+                repo.get(Contact, contact_uuid) if contact_uuid is not None else None
+            )
+            if contact is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            contact_dict = _g3_contact_dict(cipher, contact)
+        return _render(
+            request,
+            "contacts/delete_confirm.html",
+            auth=auth,
+            page_title="Delete contact",
+            contact=contact_dict,
+            notice=None,
+        )
+
+    @app.post("/contacts/{contact_id}/delete", name="contact_delete")
+    async def contact_delete(
+        request: Request, contact_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        contact_uuid = _parse_uuid(contact_id)
+        _g3_step_up(request, auth, payload, f"/contacts/{contact_id}/delete")
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            contact = (
+                repo.get(Contact, contact_uuid) if contact_uuid is not None else None
+            )
+            if contact is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            if repo.count(Message, Message.contact_id == contact.id) > 0:
+                _g3_audit(
+                    db, request, auth, "contact.delete_refused",
+                    target_type="contact", target_id=str(contact.id),
+                    after={
+                        "contact_id": str(contact.id),
+                        "email_hash": contact.email_hash,
+                        "country": contact.country,
+                        "reason_code": "contact_has_messages",
+                    },
+                )
+                db.commit()
+                raise AuthError(
+                    409,
+                    "contact_has_messages",
+                    message="This contact has message history and cannot be deleted.",
+                )
+            contact_id_str = str(contact.id)
+            email_hash = contact.email_hash
+            country = contact.country
+            repo.delete(Contact, contact.id)
+            _g3_audit(
+                db, request, auth, "contact.delete",
+                target_type="contact", target_id=contact_id_str,
+                after={
+                    "contact_id": contact_id_str,
+                    "email_hash": email_hash,
+                    "country": country,
+                },
+            )
+            db.commit()
+        if wants_json:
+            return _g3_ok({"id": str(contact_uuid), "deleted": True})
+        return _redirect(request, "/contacts?notice=deleted")
+
+    # ---------------------------------------------------------------- policies
+    @app.get("/policies", name="policies_index")
+    def policies_index(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            total = repo.count(CompliancePolicy)
+            info = _g3_pagination(request, total, g3.PAGE_SIZE_POLICIES, "/policies")
+            rows = db.scalars(
+                repo.select(CompliancePolicy)
+                .order_by(CompliancePolicy.created_at, CompliancePolicy.id)
+                .offset(info["offset"])
+                .limit(info["limit"])
+            ).all()
+            policies = [
+                _g3_policy_dict(
+                    row,
+                    list_count=repo.count(List, List.policy_id == row.id),
+                )
+                for row in rows
+            ]
+        return _render(
+            request,
+            "policies/index.html",
+            auth=auth,
+            page_title="Policies",
+            notice=g3.safe_notice(request.query_params.get("notice")),
+            policies=policies,
+            **info,
+        )
+
+    @app.get("/policies/new", name="policy_new")
+    def policy_new(request: Request, auth: AuthContext = Depends(require_auth)):
+        modules = _g3_modules()
+        selected_id = request.query_params.get("module_id")
+        selected = next(
+            (module for module in modules if module["id"] == selected_id), None
+        )
+        return _render(
+            request,
+            "policies/form.html",
+            auth=auth,
+            page_title="New policy",
+            policy=None,
+            modules=modules,
+            module=selected,
+            schema=selected["policy_schema"] if selected is not None else None,
+            notice=None,
+        )
+
+    @app.post("/policies", name="policy_create")
+    async def policy_create(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        _g3_step_up(request, auth, payload, "/policies/new")
+        name, name_errors = g3.validate_name(payload.get("name"))
+        if name_errors or name is None:
+            raise AuthError(
+                422, "validation_failed", message="Check the policy name.",
+                fields=["name"],
+            )
+        module_id = payload.get("module_id")
+        meta = (
+            compliance_modules.get_module_metadata(module_id)
+            if isinstance(module_id, str)
+            else None
+        )
+        if meta is None:
+            raise AuthError(
+                422,
+                "module_unavailable",
+                message="That compliance module is not available.",
+                fields=["module_id"],
+            )
+        raw_config = (
+            payload.get("config", {})
+            if request.headers.get("content-type", "").startswith("application/json")
+            else g3.policy_form_config(meta.policy_schema, payload)
+        )
+        config, config_errors = g3.validate_policy_config(
+            meta.policy_schema, raw_config
+        )
+        if config_errors:
+            raise AuthError(
+                422,
+                "invalid_policy_config",
+                message="Check the policy settings.",
+                fields=config_errors,
+            )
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            duplicate = db.scalar(
+                repo.select(CompliancePolicy, CompliancePolicy.name == name)
+            )
+            if duplicate is not None:
+                raise AuthError(
+                    409,
+                    "policy_name_exists",
+                    message="A policy with that name already exists.",
+                )
+            policy = repo.add_policy(
+                name=name,
+                module_id=meta.id,
+                module_version=meta.version,
+                module_contract_version=meta.contract_version,
+                strictness=meta.strictness,
+                sticky_mark=meta.sticky_mark,
+                config=config,
+                created_by=auth.user_id,
+            )
+            _g3_audit(
+                db, request, auth, "policy.create",
+                target_type="policy", target_id=str(policy.id),
+                after={
+                    "policy_id": str(policy.id),
+                    "module_id": policy.module_id,
+                    "module_version": policy.module_version,
+                    "strictness": policy.strictness,
+                    "mark": policy.sticky_mark,
+                    "config_hash": g3.config_hash(config),
+                },
+            )
+            db.commit()
+            body = _g3_policy_dict(policy, list_count=0)
+        if wants_json:
+            return _g3_ok({"id": body["id"], "policy": body}, status_code=201)
+        return _redirect(request, f"/policies/{body['id']}/edit?notice=created")
+
+    @app.get("/policies/{policy_id}/edit", name="policy_edit")
+    def policy_edit(
+        request: Request, policy_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        policy_uuid = _parse_uuid(policy_id)
+        modules = _g3_modules()
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            policy = (
+                repo.get(CompliancePolicy, policy_uuid)
+                if policy_uuid is not None
+                else None
+            )
+            if policy is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            selected = next(
+                (
+                    module
+                    for module in modules
+                    if module["id"] == policy.module_id
+                    and module["version"] == policy.module_version
+                ),
+                None,
+            )
+            list_count = repo.count(List, List.policy_id == policy.id)
+            policy_dict = _g3_policy_dict(policy, list_count=list_count)
+            policy_dict["config"] = dict(policy.config_json or {})
+        return _render(
+            request,
+            "policies/form.html",
+            auth=auth,
+            page_title="Edit policy",
+            policy=policy_dict,
+            modules=modules,
+            module=selected,
+            schema=selected["policy_schema"] if selected is not None else None,
+            notice=g3.safe_notice(request.query_params.get("notice")),
+        )
+
+    @app.post("/policies/{policy_id}", name="policy_update")
+    async def policy_update(
+        request: Request, policy_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        _g3_step_up(request, auth, payload, f"/policies/{policy_id}/edit")
+        policy_uuid = _parse_uuid(policy_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            policy = (
+                repo.get(CompliancePolicy, policy_uuid)
+                if policy_uuid is not None
+                else None
+            )
+            if policy is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            if policy.disabled_at is not None:
+                raise AuthError(
+                    409,
+                    "policy_disabled",
+                    message="A disabled policy cannot be edited.",
+                )
+            meta = compliance_modules.get_module_metadata(
+                policy.module_id, version=policy.module_version
+            )
+            if meta is None:
+                raise AuthError(
+                    422,
+                    "module_unavailable",
+                    message="That compliance module is not available.",
+                )
+            new_name = policy.name
+            if "name" in payload:
+                new_name, name_errors = g3.validate_name(payload.get("name"))
+                if name_errors or new_name is None:
+                    raise AuthError(
+                        422, "validation_failed", message="Check the policy name.",
+                        fields=["name"],
+                    )
+            if request.headers.get("content-type", "").startswith("application/json"):
+                raw_config = (
+                    payload.get("config", policy.config_json)
+                    if "config" in payload
+                    else policy.config_json
+                )
+            else:
+                raw_config = g3.policy_form_config(meta.policy_schema, payload)
+            config, config_errors = g3.validate_policy_config(
+                meta.policy_schema, raw_config
+            )
+            if config_errors:
+                raise AuthError(
+                    422,
+                    "invalid_policy_config",
+                    message="Check the policy settings.",
+                    fields=config_errors,
+                )
+            if new_name != policy.name:
+                duplicate = db.scalar(
+                    repo.select(
+                        CompliancePolicy,
+                        CompliancePolicy.name == new_name,
+                        CompliancePolicy.id != policy.id,
+                    )
+                )
+                if duplicate is not None:
+                    raise AuthError(
+                        409,
+                        "policy_name_exists",
+                        message="A policy with that name already exists.",
+                    )
+            before_hash = g3.config_hash(policy.config_json or {})
+            repo.update(
+                CompliancePolicy,
+                policy.id,
+                name=new_name,
+                config_json=config,
+                updated_at=clock.now(),
+            )
+            _g3_audit(
+                db, request, auth, "policy.update",
+                target_type="policy", target_id=str(policy.id),
+                before={
+                    "policy_id": str(policy.id),
+                    "module_id": policy.module_id,
+                    "module_version": policy.module_version,
+                    "strictness": policy.strictness,
+                    "mark": policy.sticky_mark,
+                    "config_hash": before_hash,
+                },
+                after={
+                    "policy_id": str(policy.id),
+                    "module_id": policy.module_id,
+                    "module_version": policy.module_version,
+                    "strictness": policy.strictness,
+                    "mark": policy.sticky_mark,
+                    "config_hash": g3.config_hash(config),
+                },
+            )
+            db.commit()
+            body = _g3_policy_dict(policy)
+            body["name"] = new_name
+            body["config"] = dict(config)
+        if wants_json:
+            return _g3_ok({"id": body["id"], "policy": body})
+        return _redirect(request, f"/policies/{body['id']}/edit?notice=updated")
+
+    @app.get("/policies/{policy_id}/disable", name="policy_disable_confirm")
+    def policy_disable_confirm(
+        request: Request, policy_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        policy_uuid = _parse_uuid(policy_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            policy = (
+                repo.get(CompliancePolicy, policy_uuid)
+                if policy_uuid is not None
+                else None
+            )
+            if policy is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            list_count = repo.count(List, List.policy_id == policy.id)
+            policy_dict = _g3_policy_dict(policy, list_count=list_count)
+        return _render(
+            request,
+            "policies/disable_confirm.html",
+            auth=auth,
+            page_title="Disable policy",
+            policy=policy_dict,
+            list_count=list_count,
+            notice=None,
+        )
+
+    @app.post("/policies/{policy_id}/disable", name="policy_disable")
+    async def policy_disable(
+        request: Request, policy_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        wants_json = _g3_prefers_json(request)
+        _g3_step_up(request, auth, payload, f"/policies/{policy_id}/disable")
+        policy_uuid = _parse_uuid(policy_id)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            policy = (
+                repo.get(CompliancePolicy, policy_uuid)
+                if policy_uuid is not None
+                else None
+            )
+            if policy is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            list_count = repo.count(List, List.policy_id == policy.id)
+            if list_count > 0:
+                raise AuthError(
+                    409,
+                    "policy_in_use",
+                    message="This policy is still assigned to a list.",
+                )
+            if policy.disabled_at is None:
+                repo.update(
+                    CompliancePolicy,
+                    policy.id,
+                    disabled_at=clock.now(),
+                    updated_at=clock.now(),
+                )
+                _g3_audit(
+                    db, request, auth, "policy.disable",
+                    target_type="policy", target_id=str(policy.id),
+                    after={
+                        "policy_id": str(policy.id),
+                        "module_id": policy.module_id,
+                        "module_version": policy.module_version,
+                        "strictness": policy.strictness,
+                        "mark": policy.sticky_mark,
+                        "member_count": list_count,
+                    },
+                )
+                db.commit()
+            else:
+                db.commit()
+        if wants_json:
+            return _g3_ok({"id": str(policy_uuid), "disabled": True})
+        return _redirect(request, "/policies?notice=policy_disabled")
+
+    # ------------------------------------------------------------------ import
+    @app.post("/lists/{list_id}/import", name="list_import")
+    async def list_import(
+        request: Request, list_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        list_uuid = _parse_uuid(list_id)
+        content_length: int | None = None
+        header_value = request.headers.get("content-length")
+        if header_value is not None and header_value.isdigit():
+            content_length = int(header_value)
+        if content_length is not None and content_length > g3.MAX_IMPORT_REQUEST_BYTES:
+            with Session(engine) as db:
+                repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+                list_row = repo.get(List, list_uuid) if list_uuid is not None else None
+                if list_row is None:
+                    raise AuthError(404, "not_found", message="Not found.")
+                _g3_audit(
+                    db, request, auth, "list.import_failed",
+                    target_type="list", target_id=str(list_row.id),
+                    after={
+                        "list_id": str(list_row.id),
+                        "reason_code": "file_too_large",
+                        "file_size": content_length,
+                    },
+                )
+                db.commit()
+            raise AuthError(
+                413, "file_too_large", message="The file is too large."
+            )
+        try:
+            form = await request.form(
+                max_files=5, max_fields=50, max_part_size=g3.MAX_IMPORT_BYTES
+            )
+        except Exception:
+            raise AuthError(
+                400, "invalid_csv", message="The upload could not be read."
+            ) from None
+        string_fields = {key: value for key, value in form.items() if isinstance(value, str)}
+        await verify_csrf(request, auth=auth, data=string_fields)
+        files = form.getlist("file")
+        upload = files[0] if len(files) == 1 else None
+        wants_json = _g3_prefers_json(request)
+        with Session(engine) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            list_row = repo.get(List, list_uuid) if list_uuid is not None else None
+            if list_row is None:
+                raise AuthError(404, "not_found", message="Not found.")
+
+            def failed(code: str, status: int, file_size: int | None) -> None:
+                _g3_audit(
+                    db, request, auth, "list.import_failed",
+                    target_type="list", target_id=str(list_row.id),
+                    after={
+                        "list_id": str(list_row.id),
+                        "reason_code": code,
+                        "file_size": file_size,
+                    },
+                )
+                db.commit()
+                messages = {
+                    "file_too_large": "The file is too large.",
+                    "too_many_rows": "The file has too many rows.",
+                    "invalid_header": "The file header is not valid.",
+                    "invalid_encoding": "The file is not valid UTF-8 text.",
+                    "invalid_csv": "The file could not be read as CSV.",
+                }
+                raise AuthError(
+                    status, code, message=messages.get(code, "The import failed.")
+                )
+
+            if upload is None:
+                failed("invalid_csv", 422, None)
+            raw = await upload.read(g3.MAX_IMPORT_BYTES + 1)
+            await upload.close()
+            file_size = len(raw)
+            if file_size > g3.MAX_IMPORT_BYTES:
+                failed("file_too_large", 413, file_size)
+            try:
+                raw_rows = g3.parse_import_csv(raw)
+            except g3.ImportFileError as exc:
+                failed(exc.code, exc.status_code, file_size)
+            aliases = repo.alias_snapshot()
+            report_rows: list[dict[str, Any]] = []
+            accepted = duplicates = rejected = 0
+            seen: set[str] = set()
+            for raw_row in raw_rows:
+                valid, reason, report_email = g3.validate_import_row(raw_row)
+                if valid is None:
+                    rejected += 1
+                    report_rows.append(
+                        {
+                            "row": raw_row.row,
+                            "email": report_email,
+                            "status": "rejected",
+                            "reason": reason,
+                        }
+                    )
+                    continue
+                if valid.email in seen:
+                    duplicates += 1
+                    report_rows.append(
+                        {
+                            "row": raw_row.row,
+                            "email": valid.email,
+                            "status": "duplicate",
+                            "reason": "duplicate_in_file",
+                        }
+                    )
+                    continue
+                if _g3_contact_by_email(repo, cipher, valid.email) is not None:
+                    duplicates += 1
+                    report_rows.append(
+                        {
+                            "row": raw_row.row,
+                            "email": valid.email,
+                            "status": "duplicate",
+                            "reason": "duplicate_existing",
+                        }
+                    )
+                    continue
+                seen.add(valid.email)
+                contact = repo.add_contact(
+                    email=valid.email,
+                    first_name=valid.first_name,
+                    last_name=valid.last_name,
+                    company=valid.company,
+                    country=valid.country,
+                    aliases=aliases,
+                )
+                repo.add_list_member(
+                    list_row.id,
+                    contact.id,
+                    actor_type="user",
+                    actor_id=auth.user_id,
+                )
+                accepted += 1
+                report_rows.append(
+                    {
+                        "row": raw_row.row,
+                        "email": valid.email,
+                        "status": "accepted",
+                        "reason": None,
+                    }
+                )
+            total_rows = len(report_rows)
+            _g3_audit(
+                db, request, auth, "list.import",
+                target_type="list", target_id=str(list_row.id),
+                after={
+                    "list_id": str(list_row.id),
+                    "total_rows": total_rows,
+                    "accepted_count": accepted,
+                    "duplicate_count": duplicates,
+                    "rejected_count": rejected,
+                    "file_size": file_size,
+                },
+            )
+            db.commit()
+            list_dict = {"id": str(list_row.id), "name": list_row.name}
+            report = {
+                "list_id": str(list_row.id),
+                "total_rows": total_rows,
+                "accepted": accepted,
+                "duplicates": duplicates,
+                "rejected": rejected,
+                "rows": report_rows,
+            }
+        if wants_json:
+            return JSONResponse(
+                report, headers={"Cache-Control": "no-store"}
+            )
+        return _render(
+            request,
+            "lists/import_report.html",
+            auth=auth,
+            page_title="Import report",
+            list=list_dict,
+            report=report,
+            total_rows=total_rows,
+            accepted=accepted,
+            duplicates=duplicates,
+            rejected=rejected,
+            rows=report_rows,
+            notice=None,
+        )
 
     return app

@@ -202,8 +202,14 @@ class TenantScopedRepository:
         last_name: str | None = None,
         company: str | None = None,
         country: str | None = None,
+        aliases: Mapping[str, str] | None = None,
     ) -> Contact:
-        """Insert a contact with encrypted fields, blind index and unified company key."""
+        """Insert a contact with encrypted fields, blind index and unified company key.
+
+        ``aliases`` lets a bulk caller pass an already-loaded alias snapshot
+        (taken under the tenant alias lock); when omitted the key is resolved
+        through the normal lock-taking path.
+        """
         contact_id = uuid4()
         normalised = normalise_email(email)
         contact = Contact(
@@ -222,14 +228,25 @@ class TenantScopedRepository:
             company_enc=self._encrypt(
                 company, table="contacts", column="company_enc", row_id=contact_id
             ),
-            company_key=self.resolve_claim_recipient_key(normalised),
+            company_key=(
+                self._resolve_key(normalised, aliases)
+                if aliases is not None
+                else self.resolve_claim_recipient_key(normalised)
+            ),
             country=country,
             key_id=self.cipher.key_id,
             key_version=self.cipher.key_version,
         )
         return self.add(contact)
 
-    def add_list_member(self, list_id: UUID | str, contact_id: UUID | str) -> ListMembership:
+    def add_list_member(
+        self,
+        list_id: UUID | str,
+        contact_id: UUID | str,
+        *,
+        actor_type: str = "system",
+        actor_id: UUID | None = None,
+    ) -> ListMembership:
         """Add a contact to a list and write the list policy's sticky mark in the same tx.
 
         A policy with a sticky mark marks the new contact's email key and, for
@@ -255,11 +272,20 @@ class TenantScopedRepository:
                     contact,
                     mark=policy.sticky_mark,
                     source_list_id=list_row.id,
-                    actor_type="system",
-                    actor_id=None,
+                    actor_type=actor_type,
+                    actor_id=actor_id,
                     evidence_ref=f"policy:{policy.id}",
                 )
         return membership
+
+    def remove_list_member(self, list_id: UUID | str, contact_id: UUID | str) -> int:
+        """Remove one membership only; contacts, ledgers, marks and audit remain."""
+        stmt = delete(ListMembership).where(
+            ListMembership.tenant_id == self.tenant_id,
+            ListMembership.list_id == UUID(str(list_id)),
+            ListMembership.contact_id == UUID(str(contact_id)),
+        )
+        return int(self.session.execute(stmt).rowcount)
 
     def add_campaign(
         self,
@@ -442,6 +468,15 @@ class TenantScopedRepository:
             )
         ).all()
         return {row.domain: row.canonical_company_key for row in rows}
+
+    def alias_snapshot(self) -> dict[str, str]:
+        """Take the tenant alias lock and return the active alias snapshot.
+
+        Bulk callers (CSV import) use one snapshot for every row so a
+        concurrent alias edit cannot change company keys mid-import.
+        """
+        self._acquire_alias_lock()
+        return self._active_aliases()
 
     def _all_aliases(self) -> list[CompanyAlias]:
         """Return every alias mapping for the tenant, including deactivated history."""
@@ -1322,6 +1357,11 @@ class TenantScopedRepository:
         self,
         list_id: UUID | str,
         policy_id: UUID | str,
+        *,
+        actor_type: str = "system",
+        actor_id: UUID | None = None,
+        ip: str | None = None,
+        user_agent: str | None = None,
     ) -> int:
         """Attach or upgrade a list's policy, marking every existing member.
 
@@ -1363,8 +1403,8 @@ class TenantScopedRepository:
                     contact,
                     mark=mark,
                     source_list_id=UUID(str(list_id)),
-                    actor_type="system",
-                    actor_id=None,
+                    actor_type=actor_type,
+                    actor_id=actor_id,
                     evidence_ref=f"policy:{policy.id}",
                 )
         updated = self.update(
@@ -1375,7 +1415,8 @@ class TenantScopedRepository:
         write_audit(
             self.session,
             tenant_id=self.tenant_id,
-            actor_type="system",
+            actor_type=actor_type,
+            actor_id=str(actor_id) if actor_id is not None else None,
             action="list.policy_attach",
             target_type="list",
             target_id=str(list_id),
@@ -1385,6 +1426,8 @@ class TenantScopedRepository:
                 "strictness": policy.strictness,
                 "mark": mark,
             },
+            ip=ip,
+            user_agent=user_agent,
         )
         self.add_compliance_event(
             event_type="policy.attached",

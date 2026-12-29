@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% set in_use = list_count|default(0) > 0 %}
+{% block title %}Disable {{ policy.name }} · Policies · Larcombe{% endblock %}
+{% block page_id %}policy-disable{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('policies_index') }}">Policies</a></p>
+    <h1 data-lc-component="heading" data-lc-level="1">Disable this policy?</h1>
+  </header>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <dl data-lc-component="details">
+      <div><dt>Policy</dt><dd>{{ policy.name }}</dd></div>
+      <div><dt>Module</dt><dd>{{ policy.module_id }} <span data-lc-component="muted">v{{ policy.module_version }}</span></dd></div>
+      <div><dt>Strictness</dt><dd>{{ policy.strictness }}</dd></div>
+      <div><dt>Sticky mark</dt><dd>{% if policy.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ policy.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
+      <div><dt>Lists using it</dt><dd>{{ list_count|default(0) }}</dd></div>
+    </dl>
+
+    {% if in_use %}
+    <p data-lc-component="alert" data-lc-variant="warning">This policy is still used by {{ list_count }} list{% if list_count != 1 %}s{% endif %}. It can only be disabled after those lists move to an equal or stricter policy. Nothing has been changed.</p>
+    <div data-lc-component="form-actions">
+      <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('policy_edit', policy_id=policy.id) }}">Back to policy</a>
+    </div>
+    {% else %}
+    <p data-lc-component="alert" data-lc-variant="warning">Disabling is one-way in this version. The policy stays in the history for audit and compliance, but it can no longer be assigned to a list or edited, and it will not appear as a choice for new lists.</p>
+    <form method="post" action="{{ request.url_for('policy_disable', policy_id=policy.id) }}" data-lc-form="policy-disable">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div data-lc-component="form-actions">
+        <button type="submit" data-lc-component="button" data-lc-variant="danger">Disable policy</button>
+        <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('policy_edit', policy_id=policy.id) }}">Cancel</a>
+      </div>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

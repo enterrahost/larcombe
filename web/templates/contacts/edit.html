@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ contact.email }} · Contacts · Larcombe{% endblock %}
+{% block page_id %}contact-edit{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('contacts_index') }}">Contacts</a></p>
+    <div data-lc-component="section-header">
+      <h1 data-lc-component="heading" data-lc-level="1">Edit contact</h1>
+      <div data-lc-component="actions">
+        <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ request.url_for('contact_delete_confirm', contact_id=contact.id) }}">Delete contact</a>
+      </div>
+    </div>
+    <p data-lc-component="muted">{{ contact.email }}</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Contact details</h2>
+    <p data-lc-component="alert" data-lc-variant="info">An email address cannot be changed. If the person has a new address, create a new contact; the old address keeps its compliance history and the new one starts without it.</p>
+    <form method="post" action="{{ request.url_for('contact_update', contact_id=contact.id) }}" data-lc-form="contact-edit" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <div data-lc-component="form-grid">
+        <div data-lc-component="field">
+          <span data-lc-component="label">Email address</span>
+          <p data-lc-component="readonly">{{ contact.email }}</p>
+        </div>
+        <div data-lc-component="field">
+          <label for="contact-edit-first-name">First name <span data-lc-component="optional">optional</span></label>
+          <input id="contact-edit-first-name" name="first_name" type="text" maxlength="200" value="{{ contact.first_name or '' }}" autocomplete="off">
+        </div>
+        <div data-lc-component="field">
+          <label for="contact-edit-last-name">Last name <span data-lc-component="optional">optional</span></label>
+          <input id="contact-edit-last-name" name="last_name" type="text" maxlength="200" value="{{ contact.last_name or '' }}" autocomplete="off">
+        </div>
+        <div data-lc-component="field">
+          <label for="contact-edit-company">Company <span data-lc-component="optional">optional</span></label>
+          <input id="contact-edit-company" name="company" type="text" maxlength="200" value="{{ contact.company or '' }}" autocomplete="off">
+        </div>
+        <div data-lc-component="field">
+          <label for="contact-edit-country">Country <span data-lc-component="optional">optional</span></label>
+          <input id="contact-edit-country" name="country" type="text" maxlength="2" pattern="[A-Za-z]{2}" aria-describedby="contact-edit-country-hint" value="{{ contact.country or '' }}" autocomplete="off">
+          <p data-lc-component="hint" id="contact-edit-country-hint">Two-letter code, for example ZA or US.</p>
+        </div>
+      </div>
+      <div data-lc-component="form-actions">
+        <button type="submit" data-lc-component="button" data-lc-variant="primary">Save changes</button>
+        <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('contacts_index') }}">Back to contacts</a>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

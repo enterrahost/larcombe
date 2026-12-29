@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Delete {{ contact.email }} · Contacts · Larcombe{% endblock %}
+{% block page_id %}contact-delete{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('contacts_index') }}">Contacts</a></p>
+    <h1 data-lc-component="heading" data-lc-level="1">Delete this contact?</h1>
+  </header>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <dl data-lc-component="details">
+      <div><dt>Email</dt><dd>{{ contact.email }}</dd></div>
+      <div><dt>Name</dt><dd>{% if contact.first_name or contact.last_name %}{{ contact.first_name|default('') }} {{ contact.last_name|default('') }}{% else %}—{% endif %}</dd></div>
+      <div><dt>Company</dt><dd>{{ contact.company or '—' }}</dd></div>
+      <div><dt>Country</dt><dd>{{ contact.country or '—' }}</dd></div>
+    </dl>
+    <p data-lc-component="alert" data-lc-variant="warning">Deleting this contact removes the contact and its list memberships only. POPIA marks, never-mail records, consent history and the audit log are kept, and adding the same email again will not clear them.</p>
+    <p data-lc-component="hint">Deletion is refused while messages reference this contact.</p>
+    <form method="post" action="{{ request.url_for('contact_delete', contact_id=contact.id) }}" data-lc-form="contact-delete">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div data-lc-component="form-actions">
+        <button type="submit" data-lc-component="button" data-lc-variant="danger">Delete contact</button>
+        <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('contact_edit', contact_id=contact.id) }}">Cancel</a>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

@@ -26,6 +26,7 @@ ACTOR_TYPES = ("user", "worker", "system", "anonymous")
 AUDIT_SNAPSHOT_KEYS = frozenset(
     {
         "action",
+        "accepted_count",
         "actor_id",
         "actor_type",
         "after_state",
@@ -35,16 +36,20 @@ AUDIT_SNAPSHOT_KEYS = frozenset(
         "channel",
         "company_key",
         "context",
+        "config_hash",
         "contact_id",
         "count",
+        "country",
         "canonical_company_key",
         "deactivated",
         "deleted",
         "domain",
+        "duplicate_count",
         "email_hash",
         "enrolment_pending",
         "evidence_ref",
         "factor",
+        "file_size",
         "granted_at",
         "hold_id",
         "id",
@@ -55,6 +60,7 @@ AUDIT_SNAPSHOT_KEYS = frozenset(
         "locked_until",
         "list_id",
         "mark",
+        "member_count",
         "message_id",
         "method",
         "module_contract_version",
@@ -69,6 +75,8 @@ AUDIT_SNAPSHOT_KEYS = frozenset(
         "recipient_key",
         "recipient_scope",
         "reply_event_id",
+        "rejected_count",
+        "requested_policy_id",
         "role",
         "session_id",
         "sending_domain",
@@ -78,6 +86,7 @@ AUDIT_SNAPSHOT_KEYS = frozenset(
         "target_id",
         "target_type",
         "tenant_id",
+        "total_rows",
     }
 )
 

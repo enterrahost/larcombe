@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% macro field_label(key) -%}
+{%- set labels = {'legal_name': 'Legal name', 'postal_address': 'Postal address', 'opt_out_line': 'Opt-out line', 'sender_name': 'Sender name', 'registration_number': 'Registration number'} -%}
+{{ labels.get(key, key|replace('_', ' ')|title) }}
+{%- endmacro %}
+{% macro config_field(prefix, key, spec, is_required, value) %}
+<div data-lc-component="field">
+  <label for="{{ prefix }}-{{ key }}">{{ field_label(key) }}{% if is_required %} <span data-lc-component="required">required</span>{% endif %}</label>
+  {% if key in ['postal_address', 'opt_out_line'] %}
+  <textarea id="{{ prefix }}-{{ key }}" name="config_{{ key }}" rows="3"{% if spec.maxLength %} maxlength="{{ spec.maxLength }}"{% endif %}{% if is_required %} required{% endif %}>{{ value }}</textarea>
+  {% else %}
+  <input id="{{ prefix }}-{{ key }}" name="config_{{ key }}" type="text"{% if spec.maxLength %} maxlength="{{ spec.maxLength }}"{% endif %}{% if is_required %} required{% endif %} value="{{ value }}">
+  {% endif %}
+</div>
+{% endmacro %}
+{% set is_new = not policy %}
+{% set v_name = values.name if values is defined and values.name is defined and values.name is not none else '' %}
+{% set v_module = values.module_id|string if values is defined and values.module_id is defined and values.module_id else '' %}
+{% set v_config = values.config if values is defined and values.config is defined and values.config is mapping else {} %}
+{% block title %}{% if is_new %}New policy{% else %}Edit {{ policy.name }}{% endif %} · Policies · Larcombe{% endblock %}
+{% block page_id %}{% if is_new %}policy-new{% else %}policy-edit{% endif %}{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('policies_index') }}">Policies</a></p>
+    {% if is_new %}
+    <h1 data-lc-component="heading" data-lc-level="1">New policy</h1>
+    <p data-lc-component="muted">Choose a compliance type below. Its strictness and sticky mark are set by the module and cannot be lowered or changed later. Creating a policy needs a fresh identity check and is recorded in the audit log.</p>
+    {% else %}
+    <div data-lc-component="section-header">
+      <h1 data-lc-component="heading" data-lc-level="1">Edit policy</h1>
+      {% if not policy.disabled %}
+      <div data-lc-component="actions">
+        <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ request.url_for('policy_disable_confirm', policy_id=policy.id) }}">Disable policy</a>
+      </div>
+      {% endif %}
+    </div>
+    <p data-lc-component="muted">{{ policy.name }}</p>
+    {% endif %}
+  </header>
+
+  {% include "partials/notice.html" %}
+
+  {% if errors is defined and errors %}
+  <p data-lc-component="alert" data-lc-variant="error" role="alert">Some fields need attention. Check the form and try again.</p>
+  {% endif %}
+
+  {% if is_new %}
+  {% if module %}
+  {% set m = module %}
+  {% set m_schema = schema if schema is defined and schema else m.policy_schema %}
+  {% set required_keys = m_schema.required|default([]) %}
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-module="{{ m.id }}">
+    <div data-lc-component="section-header">
+      <h2>{{ m.id|upper }}</h2>
+      <span data-lc-component="badge">Strictness {{ m.strictness }}</span>
+    </div>
+    <dl data-lc-component="details">
+      <div><dt>Module</dt><dd>{{ m.id }} <span data-lc-component="muted">v{{ m.version }}</span></dd></div>
+      <div><dt>Jurisdictions</dt><dd>{{ m.jurisdictions|join(', ') }}</dd></div>
+      <div><dt>Strictness</dt><dd>{{ m.strictness }}</dd></div>
+      <div><dt>Sticky mark</dt><dd>{% if m.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ m.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
+    </dl>
+    <form method="post" action="{{ request.url_for('policy_create') }}" data-lc-form="policy-create">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="module_id" value="{{ m.id }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+      <div data-lc-component="field">
+        <label for="policy-name-new-{{ m.id }}">Policy name</label>
+        <input id="policy-name-new-{{ m.id }}" name="name" type="text" maxlength="200" required>
+      </div>
+      {% for key, spec in (m_schema.properties|default({})).items() %}
+      {{ config_field('new-' ~ m.id, key, spec, key in required_keys, '') }}
+      {% endfor %}
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Create {{ m.id|upper }} policy</button>
+    </form>
+  </section>
+  <p data-lc-component="hint"><a href="{{ request.url_for('policy_new') }}">Choose a different compliance type</a></p>
+  {% else %}
+  {% for m in modules|default([]) %}
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-module-option="{{ m.id }}">
+    <div data-lc-component="section-header">
+      <h2>{{ m.id|upper }}</h2>
+      <span data-lc-component="badge">Strictness {{ m.strictness }}</span>
+    </div>
+    <dl data-lc-component="details">
+      <div><dt>Module</dt><dd>{{ m.id }} <span data-lc-component="muted">v{{ m.version }}</span></dd></div>
+      <div><dt>Jurisdictions</dt><dd>{{ m.jurisdictions|join(', ') }}</dd></div>
+      <div><dt>Strictness</dt><dd>{{ m.strictness }}</dd></div>
+      <div><dt>Sticky mark</dt><dd>{% if m.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ m.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
+    </dl>
+    <p data-lc-component="hint">Strictness and sticky mark are set by this module and cannot be lowered later.</p>
+    <p><a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('policy_new') }}?module_id={{ m.id|urlencode }}">Set up {{ m.id|upper }}</a></p>
+  </section>
+  {% else %}
+  <p data-lc-component="empty">No compliance modules are available, so a policy cannot be created right now.</p>
+  {% endfor %}
+  {% endif %}
+  {% else %}
+  {% set ns = namespace(schema=None) %}
+  {% for m in modules|default([]) %}{% if m.id|string == policy.module_id|string %}{% set ns.schema = m.policy_schema %}{% endif %}{% endfor %}
+  {% set edit_schema = schema if schema is defined and schema else ns.schema %}
+  {% set required_keys = edit_schema.required|default([]) if edit_schema else [] %}
+  {% set cfg = values.config if values is defined and values.config is defined and values.config is mapping else (policy.config if policy.config is defined and policy.config is mapping else {}) %}
+  {% set edit_name = values.name if values is defined and values.name is defined and values.name is not none else policy.name %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Policy details</h2>
+    <dl data-lc-component="details">
+      <div><dt>Module</dt><dd>{{ policy.module_id }} <span data-lc-component="muted">v{{ policy.module_version }}</span></dd></div>
+      <div><dt>Strictness</dt><dd>{{ policy.strictness }}</dd></div>
+      <div><dt>Sticky mark</dt><dd>{% if policy.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ policy.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
+      <div><dt>Status</dt><dd>{% if policy.disabled %}<span data-lc-component="badge">Disabled</span>{% else %}<span data-lc-component="badge" data-lc-variant="success">Active</span>{% endif %}</dd></div>
+    </dl>
+    <p data-lc-component="hint">The module, version, strictness and sticky mark are fixed for the life of the policy. Changing this policy never removes a mark or rewrites history.</p>
+  </section>
+
+  {% if policy.disabled %}
+  <p data-lc-component="alert" data-lc-variant="warning">This policy is disabled and cannot be edited.</p>
+  <div data-lc-component="form-actions">
+    <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('policies_index') }}">Back to policies</a>
+  </div>
+  {% elif not edit_schema %}
+  <p data-lc-component="alert" data-lc-variant="warning">The module for this policy is not available right now, so its configuration cannot be edited. Nothing has been changed.</p>
+  <div data-lc-component="form-actions">
+    <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('policies_index') }}">Back to policies</a>
+  </div>
+  {% else %}
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Name and wording</h2>
+    <form method="post" action="{{ request.url_for('policy_update', policy_id=policy.id) }}" data-lc-form="policy-update" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+      <div data-lc-component="field">
+        <label for="policy-name-edit">Policy name</label>
+        <input id="policy-name-edit" name="name" type="text" maxlength="200" value="{{ edit_name }}" required>
+      </div>
+      {% for key, spec in (edit_schema.properties|default({})).items() %}
+      {{ config_field('edit', key, spec, key in required_keys, cfg.get(key, '')) }}
+      {% endfor %}
+      <div data-lc-component="form-actions">
+        <button type="submit" data-lc-component="button" data-lc-variant="primary">Save changes</button>
+        <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('policies_index') }}">Back to policies</a>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

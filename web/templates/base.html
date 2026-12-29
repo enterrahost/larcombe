@@ -16,6 +16,13 @@
     <div data-lc-component="topbar-inner">
       <a data-lc-component="brand" href="{{ request.url_for('home') }}">Larcombe</a>
       {% if authenticated %}
+      {% set current_path = request.url.path %}
+      <nav data-lc-component="nav" aria-label="Primary">
+        <a href="{{ request.url_for('lists_index') }}"{% if current_path == '/lists' or current_path.startswith('/lists/') %} aria-current="page"{% endif %}>Lists</a>
+        <a href="{{ request.url_for('contacts_index') }}"{% if current_path == '/contacts' or current_path.startswith('/contacts/') %} aria-current="page"{% endif %}>Contacts</a>
+        <a href="{{ request.url_for('policies_index') }}"{% if current_path == '/policies' or current_path.startswith('/policies/') %} aria-current="page"{% endif %}>Policies</a>
+        <a href="{{ request.url_for('sessions_page') }}"{% if current_path == '/account/sessions' %} aria-current="page"{% endif %}>Sessions</a>
+      </nav>
       <div data-lc-component="account-chip">
         {% if tenant_name %}<span data-lc-component="badge" data-lc-variant="tenant">{{ tenant_name }}</span>{% endif %}
         {% if user_display_name %}<span data-lc-component="user-name">{{ user_display_name }}</span>{% endif %}

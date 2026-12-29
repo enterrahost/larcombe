@@ -17,8 +17,9 @@ See `docs/popia-tenant-control-plane.md` for
 the binding product rules.
 
 **Status:** Gates G0 (repository, tooling, CI), G1 (schema, tenancy,
-encryption v0) and G2 (passkey/TOTP authentication, sessions, step-up, IP
-allowlists and the initial auth UI) are complete; no release exists yet.
+encryption v0), G2 (passkey/TOTP authentication, sessions, step-up, IP
+allowlists and the initial auth UI) and G3 (lists, contacts, CSV import,
+policies and sticky marks) are complete; no release exists yet.
 For the gate sequence and current sign-off state see
 [IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md)
 and [docs/checkpoints-log.md](docs/checkpoints-log.md).

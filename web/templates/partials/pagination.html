@@ -1,0 +1,15 @@
+{% if pages is defined and pages > 1 %}
+<nav data-lc-component="pagination" aria-label="Pagination">
+  {% if prev_url %}
+  <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ prev_url }}">Previous</a>
+  {% elif page > 1 %}
+  <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ page_path }}?{% if page_query is defined %}{% for key, value in page_query.items() if value %}{{ key }}={{ value|urlencode }}&amp;{% endfor %}{% endif %}page={{ page - 1 }}">Previous</a>
+  {% endif %}
+  <span data-lc-component="count">Page {{ page }} of {{ pages }} · {{ total }} total</span>
+  {% if next_url %}
+  <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ next_url }}">Next</a>
+  {% elif page < pages %}
+  <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ page_path }}?{% if page_query is defined %}{% for key, value in page_query.items() if value %}{{ key }}={{ value|urlencode }}&amp;{% endfor %}{% endif %}page={{ page + 1 }}">Next</a>
+  {% endif %}
+</nav>
+{% endif %}

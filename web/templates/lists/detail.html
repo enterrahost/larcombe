@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}{{ list.name }} · Lists · Larcombe{% endblock %}
+{% block page_id %}list-detail{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('lists_index') }}">Lists</a></p>
+    <div data-lc-component="section-header">
+      <h1 data-lc-component="heading" data-lc-level="1">{{ list.name }}</h1>
+      <div data-lc-component="actions">
+        <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ request.url_for('list_delete_confirm', list_id=list.id) }}">Delete list</a>
+      </div>
+    </div>
+    <p data-lc-component="muted">{{ list.member_count }} member{% if list.member_count != 1 %}s{% endif %}. Removing a contact from this list removes the membership only; the contact stays in your workspace.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Policy</h2>
+      {% if list.policy_name %}<span data-lc-component="badge">{{ list.policy_name }}</span>{% endif %}
+    </div>
+    {% if list.policy_name %}
+    <dl data-lc-component="details">
+      <div><dt>Policy</dt><dd>{{ list.policy_name }}</dd></div>
+      <div><dt>Module</dt><dd>{{ list.module_id|default('—') }}{% if list.module_version %} <span data-lc-component="muted">v{{ list.module_version }}</span>{% endif %}</dd></div>
+      <div><dt>Strictness</dt><dd>{{ list.strictness|default('—') }}</dd></div>
+      <div><dt>Sticky mark</dt><dd>{% if list.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ list.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
+    </dl>
+    {% else %}
+    <p data-lc-component="empty">No policy is assigned to this list yet. Assign one before a campaign can be sent.</p>
+    {% endif %}
+
+    {% if policies|default([]) %}
+    <form method="post" action="{{ request.url_for('list_policy', list_id=list.id) }}" data-lc-form="list-policy">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div data-lc-component="field">
+        <label for="list-policy-change">{% if list.policy_name %}Change policy{% else %}Assign policy{% endif %}</label>
+        <select id="list-policy-change" name="policy_id" required>
+          {% if not list.policy_name %}<option value="">Choose a policy</option>{% endif %}
+          {% for p in policies %}
+          <option value="{{ p.id }}"{% if list.policy_id is defined and list.policy_id and p.id|string == list.policy_id|string %} selected{% endif %}>{{ p.name }} ({{ p.module_id }}, strictness {{ p.strictness }}{% if p.sticky_mark %}, sticky {{ p.sticky_mark }}{% endif %})</option>
+          {% endfor %}
+        </select>
+        <p data-lc-component="hint">You may move to an equal or stricter policy. A lower-strictness policy or clearing the policy is refused.{% if list.sticky_mark %} Sticky marks already written are never removed.{% endif %}</p>
+      </div>
+      <button type="submit" data-lc-component="button" data-lc-variant="secondary">{% if list.policy_name %}Change policy{% else %}Assign policy{% endif %}</button>
+    </form>
+    {% else %}
+    <p data-lc-component="hint">No policies are available to assign. <a href="{{ request.url_for('policy_new') }}">Create a policy</a> first.</p>
+    {% endif %}
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Members</h2>
+      <span data-lc-component="count">{{ total|default(list.member_count) }} in total</span>
+    </div>
+    {% if members|default([]) %}
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table">
+        <thead>
+          <tr><th>Email</th><th>Name</th><th>Company</th><th>Country</th><th><span data-lc-component="visually-hidden">Actions</span></th></tr>
+        </thead>
+        <tbody>
+          {% for m in members %}
+          <tr>
+            <td><a href="{{ request.url_for('contact_edit', contact_id=m.contact_id) }}">{{ m.email }}</a></td>
+            <td>{% if m.first_name or m.last_name %}{{ m.first_name|default('') }} {{ m.last_name|default('') }}{% else %}<span data-lc-component="muted">—</span>{% endif %}</td>
+            <td>{{ m.company or '—' }}</td>
+            <td>{{ m.country or '—' }}</td>
+            <td>
+              <form method="post" action="{{ request.url_for('list_member_remove', list_id=list.id, contact_id=m.contact_id) }}" data-lc-component="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+                <button type="submit" data-lc-component="button" data-lc-variant="quiet" data-lc-size="small">Remove</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p data-lc-component="empty">No contacts are in this list yet. Add an existing contact or import a CSV below.</p>
+    {% endif %}
+    {% set page_path = request.url_for('list_detail', list_id=list.id) %}
+    {% set page_query = {} %}
+    {% include "partials/pagination.html" %}
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Add an existing contact</h2>
+    <form method="post" action="{{ request.url_for('list_member_add', list_id=list.id) }}" data-lc-form="list-member-add">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <div data-lc-component="field">
+        <label for="list-add-email">Email address</label>
+        <input id="list-add-email" name="email" type="email" autocomplete="off" spellcheck="false" placeholder="name@example.com" required>
+        <p data-lc-component="hint">The contact must already exist in this workspace. <a href="{{ request.url_for('contacts_index') }}">Open Contacts</a> to create one first. Adding a contact never clears an existing compliance mark.</p>
+      </div>
+      <button type="submit" data-lc-component="button" data-lc-variant="secondary">Add to list</button>
+    </form>
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Import a CSV</h2>
+    <form method="post" action="{{ request.url_for('list_import', list_id=list.id) }}" enctype="multipart/form-data" data-lc-form="list-import">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <div data-lc-component="field">
+        <label for="list-import-file">CSV file</label>
+        <input id="list-import-file" name="file" type="file" accept=".csv,text/csv" required>
+        <p data-lc-component="hint">Header row: <code data-lc-component="code">email</code> (required), plus optional <code data-lc-component="code">first_name</code>, <code data-lc-component="code">last_name</code>, <code data-lc-component="code">company</code> and <code data-lc-component="code">country</code>. Up to 500 rows and 2 MiB, UTF-8. Bad rows are reported and skipped; existing contacts are reported as duplicates. The file is not stored.</p>
+      </div>
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Import CSV</button>
+    </form>
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Rename this list</h2>
+    <form method="post" action="{{ request.url_for('list_rename', list_id=list.id) }}" data-lc-form="list-rename">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <div data-lc-component="field">
+        <label for="list-rename-name">List name</label>
+        <input id="list-rename-name" name="name" type="text" maxlength="200" value="{{ list.name }}" required>
+      </div>
+      <button type="submit" data-lc-component="button" data-lc-variant="secondary">Rename list</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

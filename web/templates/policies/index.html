@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Policies · Larcombe{% endblock %}
+{% block page_id %}policies{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Compliance</p>
+    <div data-lc-component="section-header">
+      <h1 data-lc-component="heading" data-lc-level="1">Policies</h1>
+      <div data-lc-component="actions">
+        <a data-lc-component="button" data-lc-variant="primary" data-lc-size="small" href="{{ request.url_for('policy_new') }}">New policy</a>
+      </div>
+    </div>
+    <p data-lc-component="muted">A policy names the compliance module and the sender wording a list sends under. Policies are never deleted; an unused policy can be disabled.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Your policies</h2>
+      <span data-lc-component="count">{{ total|default(0) }} in total</span>
+    </div>
+    {% if policies|default([]) %}
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table">
+        <thead>
+          <tr><th>Name</th><th>Module</th><th>Strictness</th><th>Sticky mark</th><th>Status</th><th>Lists</th><th><span data-lc-component="visually-hidden">Actions</span></th></tr>
+        </thead>
+        <tbody>
+          {% for p in policies %}
+          <tr>
+            <td>{% if p.disabled %}{{ p.name }}{% else %}<a href="{{ request.url_for('policy_edit', policy_id=p.id) }}">{{ p.name }}</a>{% endif %}</td>
+            <td>{{ p.module_id }} <span data-lc-component="muted">v{{ p.module_version }}</span></td>
+            <td>{{ p.strictness }}</td>
+            <td>{% if p.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ p.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</td>
+            <td>{% if p.disabled %}<span data-lc-component="badge">Disabled</span>{% else %}<span data-lc-component="badge" data-lc-variant="success">Active</span>{% endif %}</td>
+            <td>{{ p.list_count }}</td>
+            <td>
+              {% if not p.disabled %}
+              <div data-lc-component="actions">
+                <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('policy_edit', policy_id=p.id) }}">Edit</a>
+                <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('policy_disable_confirm', policy_id=p.id) }}">Disable</a>
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p data-lc-component="empty">No policies yet. Create one to give a list its compliance rules and sender wording.</p>
+    {% endif %}
+    {% set page_path = request.url_for('policies_index') %}
+    {% set page_query = {} %}
+    {% include "partials/pagination.html" %}
+  </section>
+</div>
+{% endblock %}

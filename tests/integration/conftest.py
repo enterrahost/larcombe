@@ -294,7 +294,7 @@ _MINIMAL_TEMPLATES = {
         "{% block content %}{% endblock %}|{{ csrf_token }}|"
         "{{ root_path }}|{{ custom_css_url or '' }}"
     ),
-    "error.html": "ERROR {{ status_code }} {{ message }}|{{ csrf_token }}",
+    "error.html": "ERROR {{ status_code }} {{ message }}|{{ error or '' }}|{{ csrf_token }}",
     "auth/login.html": (
         "LOGIN|{{ csrf_token }}|{{ error or '' }}|{{ email or '' }}|{{ tenant_slug or '' }}"
         "|{{ custom_css_url or '' }}"
@@ -311,6 +311,70 @@ _MINIMAL_TEMPLATES = {
         "SESSIONS|{{ csrf_token }}|{{ sessions|length }}|"
         "{% for s in sessions %}{{ s.id }}:{{ 'current' if s.current else '' }};{% endfor %}"
     ),
+    "lists/index.html": (
+        "LISTS|{{ csrf_token }}|{{ notice or '' }}|"
+        "{% for l in lists %}{{ l.id }}:{{ l.name }}:{{ l.policy_id or '' }}:"
+        "{{ l.policy_name or '' }}:{{ l.member_count }};{% endfor %}|"
+        "{% for p in policies %}{{ p.id }}:{{ p.name }};{% endfor %}|"
+        "{{ page }}:{{ pages }}:{{ total }}:{{ prev_url or '' }}:{{ next_url or '' }}"
+    ),
+    "lists/detail.html": (
+        "LISTDETAIL|{{ csrf_token }}|{{ notice or '' }}|"
+        "{{ list.id }}:{{ list.name }}:{{ list.policy_id or '' }}:"
+        "{{ list.policy_name or '' }}:{{ list.member_count }}:"
+        "{{ list.strictness or '' }}:{{ list.sticky_mark or '' }}|"
+        "{% if policy %}{{ policy.id }}:{{ policy.name }}:{{ policy.strictness }}:"
+        "{{ policy.sticky_mark or '' }}{% endif %}|"
+        "{% for m in members %}{{ m.contact_id }}:{{ m.email }}:"
+        "{{ m.first_name or '' }};{% endfor %}|"
+        "{% for p in policies %}{{ p.id }}:{{ p.name }};{% endfor %}|"
+        "{{ page }}:{{ pages }}:{{ total }}:{{ prev_url or '' }}:{{ next_url or '' }}"
+    ),
+    "lists/delete_confirm.html": (
+        "LISTDELETE|{{ csrf_token }}|{{ list.id }}:{{ list.name }}:{{ list.member_count }}"
+    ),
+    "lists/import_report.html": (
+        "IMPORT|{{ csrf_token }}|{{ list.id }}:{{ list.name }}|"
+        "{{ total_rows }}|{{ accepted }}|{{ duplicates }}|{{ rejected }}|"
+        "{% for r in rows %}{{ r.row }}:{{ r.email }}:{{ r.status }}:"
+        "{{ r.reason or '' }};{% endfor %}"
+    ),
+    "contacts/index.html": (
+        "CONTACTS|{{ csrf_token }}|{{ notice or '' }}|"
+        "{% for c in contacts %}{{ c.id }}:{{ c.email }}:{{ c.first_name or '' }}:"
+        "{{ c.country or '' }};{% endfor %}|"
+        "{% for l in lists %}{{ l.id }}:{{ l.name }};{% endfor %}|"
+        "{{ email_filter }}|{{ list_id_filter or '' }}|"
+        "{{ page }}:{{ pages }}:{{ total }}:{{ prev_url or '' }}:{{ next_url or '' }}"
+    ),
+    "contacts/edit.html": (
+        "CONTACTEDIT|{{ csrf_token }}|{{ notice or '' }}|{{ contact.id }}:"
+        "{{ contact.email }}:{{ contact.first_name or '' }}:{{ contact.last_name or '' }}:"
+        "{{ contact.company or '' }}:{{ contact.country or '' }}"
+    ),
+    "contacts/delete_confirm.html": (
+        "CONTACTDELETE|{{ csrf_token }}|{{ contact.id }}:{{ contact.email }}"
+    ),
+    "policies/index.html": (
+        "POLICIES|{{ csrf_token }}|{{ notice or '' }}|"
+        "{% for p in policies %}{{ p.id }}:{{ p.name }}:{{ p.module_id }}:"
+        "{{ p.module_version }}:{{ p.strictness }}:{{ p.sticky_mark or '' }}:"
+        "{{ 1 if p.disabled else 0 }}:{{ p.list_count }};{% endfor %}|"
+        "{{ page }}:{{ pages }}:{{ total }}:{{ prev_url or '' }}:{{ next_url or '' }}"
+    ),
+    "policies/form.html": (
+        "POLICYFORM|{{ csrf_token }}|{{ notice or '' }}|"
+        "{% if policy %}{{ policy.id }}:{{ policy.name }}:{{ policy.module_id }}:"
+        "{{ policy.module_version }}:{{ policy.strictness }}:"
+        "{{ policy.sticky_mark or '' }}:{{ policy.config|tojson }}{% else %}NEW{% endif %}|"
+        "{% for m in modules %}{{ m.id }}:{{ m.version }}:{{ m.strictness }}:"
+        "{{ m.sticky_mark or '' }};{% endfor %}|"
+        "{{ module.id if module else '' }}|{{ schema|tojson if schema else '' }}"
+    ),
+    "policies/disable_confirm.html": (
+        "POLICYDISABLE|{{ csrf_token }}|{{ policy.id }}:{{ policy.name }}:"
+        "{{ policy.list_count }}:{{ list_count }}"
+    ),
 }
 
 
@@ -319,8 +383,8 @@ def g2_web_dir(tmp_path_factory):
     """A minimal complete web directory so app startups do not depend on frontend files."""
     root = tmp_path_factory.mktemp("larcombe-web")
     templates = root / "templates"
-    (templates / "auth").mkdir(parents=True)
-    (templates / "account").mkdir(parents=True)
+    for subdir in ("auth", "account", "lists", "contacts", "policies"):
+        (templates / subdir).mkdir(parents=True)
     for name, content in _MINIMAL_TEMPLATES.items():
         (templates / name).write_text(content, encoding="utf-8")
     (root / "static" / "css").mkdir(parents=True)
@@ -328,6 +392,35 @@ def g2_web_dir(tmp_path_factory):
     (root / "static" / "css" / "style.css").write_text("body{}", encoding="utf-8")
     (root / "static" / "js" / "auth.js").write_text("// auth", encoding="utf-8")
     return root
+
+
+@pytest.fixture(scope="session")
+def real_web_dir() -> Path:
+    """The repository's real frontend web directory (for real-template smoke tests)."""
+    return ROOT / "web"
+
+
+@pytest.fixture
+def g3_real_settings(
+    real_web_dir, test_db_url, app_db_url
+) -> Settings:
+    """Validated app settings that render the real ``web/`` templates."""
+    return Settings(
+        database_url=app_db_url,
+        admin_database_url=test_db_url,
+        origin="http://localhost:8000",
+        rp_id="localhost",
+        root_path="",
+        web_dir=real_web_dir,
+        session_secret="s" * 48,
+        master_key=base64.b64encode(b"0" * 32).decode(),
+        blind_index_key=base64.b64encode(b"1" * 32).decode(),
+        key_id="test-key",
+        key_version=1,
+        allowed_ips="127.0.0.1/32,::1/128",
+        trusted_proxy_ips="",
+        cookie_secure=False,
+    )
 
 
 @pytest.fixture
