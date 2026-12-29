@@ -1,0 +1,40 @@
+# Third-party notices
+
+Larcombe itself is licensed under the Apache License, Version 2.0 (see
+`LICENSE` and `NOTICE`). Copyright 2026 Enterrahost.
+
+This file records third-party software that Larcombe uses. It is not an
+exhaustive licence inventory: the authoritative list is generated from the
+installed environment (for example with `pip-licenses` or an SBOM) at each
+release and reviewed before tagging. Licences below are the upstream projects'
+declared licences and must be re-checked by that scan; they are not legal
+advice.
+
+## Not included or depended on
+
+**SellBird** (https://github.com/ethanplusai/sellbird) is an AGPL-3.0-only
+open-source outreach platform. It is a design reference only. No SellBird code
+is copied, vendored or distributed in this repository, and SellBird is not a
+dependency of Larcombe or any of its packages. See `NOTICE`.
+
+## Dev and tooling dependencies at G0
+
+At G0 every Larcombe package declares no runtime dependencies
+(`dependencies = []`). FastAPI, SQLAlchemy, Alembic, pytest and ruff are
+installed from the workspace root's development dependency group as the
+tooling and placeholder set listed in the implementation plan. They are not
+runtime direct dependencies at this gate:
+
+| Project | Role at G0 | Declared licence |
+|---|---|---|
+| FastAPI | web API framework (dev/tooling placeholder) | MIT |
+| SQLAlchemy | database toolkit and ORM (dev/tooling placeholder) | MIT |
+| Alembic | database migrations (dev/tooling placeholder) | MIT |
+| pytest | test runner (dev tooling) | MIT |
+| ruff | linter and formatter (dev tooling) | MIT |
+
+Transitive dependencies of these projects are not enumerated here. Later
+gates add runtime dependencies (for example psycopg, pydantic, uvicorn,
+cryptography, WebAuthn and email libraries); this file and the release
+licence scan are updated as they land. A dependency shared with SellBird is
+governed by that library's own licence, not by SellBird's AGPL licence.

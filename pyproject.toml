@@ -1,0 +1,60 @@
+[project]
+name = "larcombe"
+version = "0.1.0"
+description = "Larcombe multi-tenant outreach control plane: workspace root and development tooling."
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = [
+    "packages/contracts",
+    "packages/core",
+    "packages/compliance-can-spam",
+    "packages/compliance-popia",
+    "packages/sender-app",
+]
+
+[dependency-groups]
+dev = [
+    "alembic>=1.14,<2",
+    "fastapi>=0.115,<1",
+    "pytest>=8.3,<9",
+    "ruff>=0.8,<1",
+    "sqlalchemy>=2.0,<2.1",
+]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "gate_g0: gate G0 - repo, packages, tooling and CI",
+    "gate_g1: gate G1 - schema, migrations, tenancy and encryption v0",
+    "gate_g2: gate G2 - authentication, sessions and IP allowlists",
+    "gate_g3: gate G3 - lists, contacts, import, policies and sticky marks",
+    "gate_g4: gate G4 - compliance engine and country modules",
+    "gate_g5: gate G5 - campaigns, dispatcher, sender app and pacing",
+    "gate_g6: gate G6 - replies, intent, unsubscribe and DNS diagnostics",
+    "gate_g7: gate G7 - audit hardening, encryption upgrade, deployment and backups",
+    "gate_g8: gate G8 - docs, acceptance run and internal release",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["documents", "docs", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "larcombe_compliance_can_spam",
+    "larcombe_compliance_popia",
+    "larcombe_contracts",
+    "larcombe_core",
+    "larcombe_sender",
+]

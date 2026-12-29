@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "larcombe-compliance-can-spam"
+version = "0.1.0"
+description = "Larcombe compliance module for the United States CAN-SPAM rules."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = []
+
+[project.entry-points."larcombe.compliance"]
+can-spam = "larcombe_compliance_can_spam:get_module"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/larcombe_compliance_can_spam"]

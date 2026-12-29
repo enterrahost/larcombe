@@ -1,0 +1,48 @@
+"""G0 checks for the ``larcombe`` command stubs."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import larcombe_core
+from larcombe_core.cli import DOCTOR_PLACEHOLDER, main
+
+pytestmark = pytest.mark.gate_g0
+
+
+def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run a command with the current interpreter and return captured text output."""
+    return subprocess.run(command, capture_output=True, text=True, check=False)
+
+
+def test_module_version_flag_prints_version() -> None:
+    """``python -m larcombe_core --version`` prints the package version."""
+    result = _run([sys.executable, "-m", "larcombe_core", "--version"])
+    assert result.returncode == 0
+    assert result.stdout.strip() == f"larcombe {larcombe_core.__version__}"
+
+
+def test_console_script_version_flag_prints_version() -> None:
+    """The installed ``larcombe`` console script prints the package version."""
+    script = Path(sys.executable).with_name("larcombe")
+    assert script.is_file()
+    result = _run([str(script), "--version"])
+    assert result.returncode == 0
+    assert result.stdout.strip() == f"larcombe {larcombe_core.__version__}"
+
+
+def test_doctor_prints_placeholder(capsys: pytest.CaptureFixture[str]) -> None:
+    """``larcombe doctor`` prints the G0 placeholder and exits zero."""
+    assert main(["doctor"]) == 0
+    assert capsys.readouterr().out.strip() == DOCTOR_PLACEHOLDER
+    assert DOCTOR_PLACEHOLDER == "not implemented yet"
+
+
+def test_bare_invocation_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
+    """``larcombe`` with no command shows usage and exits zero."""
+    assert main([]) == 0
+    assert "usage: larcombe" in capsys.readouterr().out

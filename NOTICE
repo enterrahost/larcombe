@@ -1,0 +1,25 @@
+Larcombe
+Copyright 2026 Enterrahost
+
+This product is licensed under the Apache License, Version 2.0. See the
+LICENSE file for the full terms.
+
+Attribution and prior art
+-------------------------
+
+SellBird (https://github.com/ethanplusai/sellbird) is an open-source outreach
+platform released under AGPL-3.0-only. The design of Larcombe was informed by
+SellBird as a design reference for the problems it solves: the send gate, the
+consent and ledger model, and compliance thinking.
+
+SellBird code is not copied, vendored or distributed in this repository or in
+any Larcombe package; SellBird is a design reference only, and Larcombe is not
+a fork of SellBird. SellBird is not a runtime or build dependency. Larcombe's
+name, code and documentation are independent.
+
+Third-party components
+----------------------
+
+Third-party libraries used by Larcombe remain under their own licences. See
+THIRD-PARTY-NOTICES for the current list; the authoritative inventory is the
+licence scan produced from the installed environment at release time.

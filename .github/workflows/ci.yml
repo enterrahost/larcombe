@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: lint and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: larcombe_test
+          POSTGRES_USER: larcombe
+          POSTGRES_PASSWORD: larcombe_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U larcombe -d larcombe_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      # Ephemeral CI-only database. Tests must never use a real database.
+      TEST_DATABASE_URL: postgresql+psycopg://larcombe:larcombe_test_password@localhost:5432/larcombe_test
+      DATABASE_URL: postgresql+psycopg://larcombe:larcombe_test_password@localhost:5432/larcombe_test
+
+    steps:
+      # This repository uses SHA-256 object IDs; checkout support for them
+      # starts at v6.1.
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install Python 3.12
+        run: uv python install 3.12
+
+      - name: Install workspace (locked)
+        run: uv sync --all-packages --dev --locked
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Test
+        run: uv run pytest -q

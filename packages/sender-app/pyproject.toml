@@ -1,0 +1,14 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "larcombe-sender"
+version = "0.1.0"
+description = "Larcombe Sender App: tenant-side SMTP/IMAP worker and doctor command."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/larcombe_sender"]
