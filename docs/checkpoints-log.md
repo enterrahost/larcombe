@@ -12,13 +12,14 @@
 Date: 2026-12-29 Commit: 3019be41323e5df1f0e89691152917211dfe9aa90d78d587f9a1b0c4083aadec Manual: independent clean-clone verification (tests, ruff, CLI, metadata, secret hygiene); architecture and attribution review; GitHub Actions CI green. comments ok; commits ok.
 Notes: G0.1–G0.6 complete. ADR 0001 records the `larcombe.compliance` entry-point namespace. Branch protection on `main` requires the `lint and test` status check. CI uses `actions/checkout` v7 because the repository uses SHA-256 object IDs, which require checkout v6.1 or later.
 
-## G1 — schema, tenancy, encryption v0
-- [ ] fresh `alembic upgrade head`
-- [ ] `pytest -m gate_g1 -q` → ___ passed
-- [ ] `pytest -q` → ___ passed
-- [ ] raw DB plaintext check (no email/body plaintext)
-- [ ] seed + cross-tenant tests
-Date: ___ Commit: ___ Notes: ___
+## G1 — 2026-12-29 — commit a783b9d577f0b63152e5bde13ab3bac6ec88496210a1bfccce2cda3b933daa6f
+- [x] fresh `alembic upgrade head` — fresh test database migrated to `0001_g1` (20 G1 tables plus `alembic_version`; 17 tables with forced RLS; 18 triggers; 18 policies). `alembic downgrade base` then `upgrade head` succeeds. ADR 0003 governs the schema.
+- [x] `pytest -m gate_g1 -q` → 118 passed, 12 deselected (full `pytest -q` → 130 passed; no skips or xfails). The suite passes under both a non-superuser owner and the superuser CI owner.
+- [x] `pytest -q` → 130 passed
+- [x] raw DB plaintext check (no email/body plaintext) — raw SQL on `contacts`/`messages` returns ciphertext only; blind-index lookups match; wrong key/AAD fails.
+- [x] seed + cross-tenant tests — `dev_seed.py` creates tenant, user, membership, list with `policy_id NULL` and encrypted contact; no policy rows. Cross-tenant SELECT/UPDATE/DELETE/INSERT denial is proven for all 17 RLS tables via the non-owner `larcombe_app` role; composite tenant FKs (including ledger → reply-event references), alias-class one-shot uniqueness, sticky-mark backfill and persisted-evidence validation are covered.
+Date: 2026-12-29 Commit: a783b9d577f0b63152e5bde13ab3bac6ec88496210a1bfccce2cda3b933daa6f Manual: independent QA verification on tycho fresh copy (locked install, ruff, gate + full suites, migrate/downgrade/upgrade, dev_seed, ciphertext, RLS, alias probes, role grants); compliance review and architecture/security review passed after corrections; GitHub Actions CI green on this commit. comments ok; commits ok.
+Notes: G1.1–G1.5 complete. ADR 0003 records shared-schema tenancy (repository + composite FKs + forced RLS through `larcombe_app`), legal-entity ledger keys, permanent never-mail separate from the liftable POPIA send hold, tenant-bound identity/session design, key versioning and audit handling. ADR 0002 records `style.css` as the system default and `custom.css` as customisations only. Review found and we fixed an alias-class one-shot bypass (adding/deactivating aliases must not create a second live scope) and sticky marks on contacts added after policy attach. Accepted follow-ups for later gates: full public-suffix coverage; G4 derives `sticky_mark` from module metadata and owns semantic consent-scope fit; person-level alias reply rules at G6; audit free-text validation; model constraint naming. CI-only owner-superuser test assumptions were corrected in the sign-off commit.
 
 ## G2 — auth: passkey + TOTP, sessions, step-up, IP allowlists
 - [ ] `pytest -m gate_g2 -q` → ___ passed
