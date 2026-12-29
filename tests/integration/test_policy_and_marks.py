@@ -51,13 +51,22 @@ def _clean_g3_tables(owner_engine):
 def _policy_row(owner_engine, tenant_id, policy_id) -> CompliancePolicy | None:
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        return session.get(CompliancePolicy, uuid.UUID(policy_id))
+        return session.scalar(
+            select(CompliancePolicy).where(
+                CompliancePolicy.tenant_id == tenant_id,
+                CompliancePolicy.id == uuid.UUID(policy_id),
+            )
+        )
 
 
 def _marks(owner_engine, tenant_id) -> list[LedgerMark]:
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        return list(session.scalars(select(LedgerMark)).all())
+        return list(
+            session.scalars(
+                select(LedgerMark).where(LedgerMark.tenant_id == tenant_id)
+            ).all()
+        )
 
 
 def _compliance_event_count(owner_engine, tenant_id, event_type: str) -> int:
@@ -66,9 +75,10 @@ def _compliance_event_count(owner_engine, tenant_id, event_type: str) -> int:
         return int(
             session.scalar(
                 text(
-                    "SELECT count(*) FROM compliance_events WHERE event_type = :e"
+                    "SELECT count(*) FROM compliance_events "
+                    "WHERE event_type = :e AND tenant_id = :tenant_id"
                 ),
-                {"e": event_type},
+                {"e": event_type, "tenant_id": tenant_id},
             )
             or 0
         )
@@ -392,7 +402,9 @@ def test_policy_downgrade_clear_same_strictness_and_sticky_marks(
     assert downgrade.json()["error"] == "policy_downgrade_refused"
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        assert session.get(List, uuid.UUID(list_id)).policy_id == uuid.UUID(popia_id)
+        assert session.scalar(
+            select(List).where(List.tenant_id == tenant_id, List.id == uuid.UUID(list_id))
+        ).policy_id == uuid.UUID(popia_id)
     assert len(_marks(owner_engine, tenant_id)) == count_after_upgrade
     refused = audit_after(owner_engine, tenant_id, "list.policy_change_refused")[-1]
     assert refused["reason_code"] == "policy_downgrade_refused"
@@ -412,7 +424,9 @@ def test_policy_downgrade_clear_same_strictness_and_sticky_marks(
     assert clear_audit["requested_policy_id"] is None
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        assert session.get(List, uuid.UUID(list_id)).policy_id == uuid.UUID(popia_id)
+        assert session.scalar(
+            select(List).where(List.tenant_id == tenant_id, List.id == uuid.UUID(list_id))
+        ).policy_id == uuid.UUID(popia_id)
     assert len(_marks(owner_engine, tenant_id)) == count_after_upgrade
 
     # A policy-less list accepts an empty policy_id (no-op) and can be assigned one.
@@ -454,11 +468,22 @@ def test_policy_downgrade_clear_same_strictness_and_sticky_marks(
     assert all(m.mark == "popia" for m in marks)
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        assert session.get(List, uuid.UUID(list_id)) is None
-        assert session.get(CompliancePolicy, uuid.UUID(popia2_id)) is not None
-        assert session.get(Contact, uuid.UUID(c1)) is not None
-        assert session.get(Contact, uuid.UUID(c2)) is not None
-        assert session.get(Contact, uuid.UUID(c3)) is not None
+        assert session.scalar(
+            select(List).where(List.tenant_id == tenant_id, List.id == uuid.UUID(list_id))
+        ) is None
+        assert session.scalar(
+            select(CompliancePolicy).where(
+                CompliancePolicy.tenant_id == tenant_id,
+                CompliancePolicy.id == uuid.UUID(popia2_id),
+            )
+        ) is not None
+        for contact_id in (c1, c2, c3):
+            assert session.scalar(
+                select(Contact).where(
+                    Contact.tenant_id == tenant_id,
+                    Contact.id == uuid.UUID(contact_id),
+                )
+            ) is not None
         assert all(
             m.source_list_id is None for m in marks
             if m.recipient_key == f"e:{cipher.email_hash('one@acme.example')}"
@@ -526,8 +551,14 @@ def test_step_up_required_then_succeeds_and_html_step_up_page(
     assert _policy_row(owner_engine, tenant_id, can_id).name == "CAN"
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        assert session.get(List, uuid.UUID(list_id)).policy_id is None
-        assert session.get(Contact, uuid.UUID(contact_id)) is not None
+        assert session.scalar(
+            select(List).where(List.tenant_id == tenant_id, List.id == uuid.UUID(list_id))
+        ).policy_id is None
+        assert session.scalar(
+            select(Contact).where(
+                Contact.tenant_id == tenant_id, Contact.id == uuid.UUID(contact_id)
+            )
+        ) is not None
 
     # HTML sensitive posts get the G2 step-up page with a safe same-origin next URL.
     html_page = post_form(
@@ -546,7 +577,9 @@ def test_step_up_required_then_succeeds_and_html_step_up_page(
     assert hostile.text.rstrip().endswith(f"|/lists/{list_id}")
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        assert session.get(List, uuid.UUID(list_id)).policy_id is None
+        assert session.scalar(
+            select(List).where(List.tenant_id == tenant_id, List.id == uuid.UUID(list_id))
+        ).policy_id is None
 
     html_sensitive = [
         (

@@ -64,7 +64,12 @@ def _id_from_location(location: str) -> str:
 def _tenant_count(owner_engine, tenant_id, table: str) -> int:
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        return int(session.execute(text(f"SELECT count(*) FROM {table}")).scalar_one())
+        return int(
+            session.execute(
+                text(f"SELECT count(*) FROM {table} WHERE tenant_id = :tenant_id"),
+                {"tenant_id": tenant_id},
+            ).scalar_one()
+        )
 
 
 def test_list_crud_pagination_notices_and_audit(
@@ -157,9 +162,10 @@ def test_contact_crud_normalisation_encryption_and_validation(
         row = session.execute(
             text(
                 "SELECT email_enc, email_hash, first_name_enc, company_enc, "
-                "company_key, country, key_id FROM contacts WHERE id = :id"
+                "company_key, country, key_id FROM contacts "
+                "WHERE id = :id AND tenant_id = :tenant_id"
             ),
-            {"id": uuid.UUID(contact_id)},
+            {"id": uuid.UUID(contact_id), "tenant_id": tenant_id},
         ).one()
     assert row.email_hash == cipher.email_hash("alice@example.com")
     assert row.country == "ZA" and row.key_id == "test-key"
@@ -236,9 +242,9 @@ def test_contact_crud_normalisation_encryption_and_validation(
     assert other_client.get(f"/contacts/{contact_id}/edit").status_code == 404
     with Session(owner_engine) as session:
         bind_tenant(session, other_tenant)
-        assert session.scalar(select(Contact.email_hash)) == cipher.email_hash(
-            "alice@example.com"
-        )
+        assert session.scalar(
+            select(Contact.email_hash).where(Contact.tenant_id == other_tenant)
+        ) == cipher.email_hash("alice@example.com")
 
     for action in ("contact.create", "contact.update"):
         rows = audit_rows(owner_engine, tenant_id, action)
@@ -410,10 +416,32 @@ def test_list_and_contact_delete_semantics_and_refusals(
         with Session(owner_engine) as session:
             bind_tenant(session, tenant_id)
             return {
-                "marks": len(session.scalars(select(LedgerMark)).all()),
-                "never_mail": len(session.scalars(select(LedgerNeverMail)).all()),
-                "consent": len(session.scalars(select(LedgerConsent)).all()),
-                "one_shot": len(session.scalars(select(LedgerOneShot)).all()),
+                "marks": len(
+                    session.scalars(
+                        select(LedgerMark).where(LedgerMark.tenant_id == tenant_id)
+                    ).all()
+                ),
+                "never_mail": len(
+                    session.scalars(
+                        select(LedgerNeverMail).where(
+                            LedgerNeverMail.tenant_id == tenant_id
+                        )
+                    ).all()
+                ),
+                "consent": len(
+                    session.scalars(
+                        select(LedgerConsent).where(
+                            LedgerConsent.tenant_id == tenant_id
+                        )
+                    ).all()
+                ),
+                "one_shot": len(
+                    session.scalars(
+                        select(LedgerOneShot).where(
+                            LedgerOneShot.tenant_id == tenant_id
+                        )
+                    ).all()
+                ),
                 "audit": _tenant_count(owner_engine, tenant_id, "audit_log"),
             }
 
@@ -431,16 +459,36 @@ def test_list_and_contact_delete_semantics_and_refusals(
     assert after["audit"] > before["audit"]
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        assert session.get(List, uuid.UUID(list_id)) is None
         assert session.scalar(
-            select(ListMembership).where(ListMembership.list_id == uuid.UUID(list_id))
+            select(List).where(List.tenant_id == tenant_id, List.id == uuid.UUID(list_id))
         ) is None
-        assert session.get(Contact, uuid.UUID(contact_id)) is not None
-        assert session.get(CompliancePolicy, uuid.UUID(policy_id)) is not None
-        assert session.scalar(select(ListMembership.list_id)) is not None  # world list
+        assert session.scalar(
+            select(ListMembership).where(
+                ListMembership.tenant_id == tenant_id,
+                ListMembership.list_id == uuid.UUID(list_id),
+            )
+        ) is None
+        assert session.scalar(
+            select(Contact).where(
+                Contact.tenant_id == tenant_id, Contact.id == uuid.UUID(contact_id)
+            )
+        ) is not None
+        assert session.scalar(
+            select(CompliancePolicy).where(
+                CompliancePolicy.tenant_id == tenant_id,
+                CompliancePolicy.id == uuid.UUID(policy_id),
+            )
+        ) is not None
+        assert session.scalar(
+            select(ListMembership.list_id).where(
+                ListMembership.tenant_id == tenant_id
+            )
+        ) is not None  # world list
         assert all(
             mark.source_list_id is None
-            for mark in session.scalars(select(LedgerMark)).all()
+            for mark in session.scalars(
+                select(LedgerMark).where(LedgerMark.tenant_id == tenant_id)
+            ).all()
             if mark.recipient_key == f"e:{cipher.email_hash('keep@example.com')}"
         )
     deleted_audit = audit_after(owner_engine, tenant_id, "list.delete")[-1]
@@ -455,13 +503,32 @@ def test_list_and_contact_delete_semantics_and_refusals(
     assert deleted_contact.status_code == 200, deleted_contact.text
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        assert session.get(Contact, uuid.UUID(contact_id)) is None
         assert session.scalar(
-            select(ListMembership).where(ListMembership.contact_id == uuid.UUID(contact_id))
+            select(Contact).where(
+                Contact.tenant_id == tenant_id, Contact.id == uuid.UUID(contact_id)
+            )
         ) is None
-        assert len(session.scalars(select(LedgerMark)).all()) == before["marks"]
-        assert len(session.scalars(select(LedgerNeverMail)).all()) == before["never_mail"]
-        assert len(session.scalars(select(LedgerConsent)).all()) == before["consent"]
+        assert session.scalar(
+            select(ListMembership).where(
+                ListMembership.tenant_id == tenant_id,
+                ListMembership.contact_id == uuid.UUID(contact_id),
+            )
+        ) is None
+        assert len(
+            session.scalars(
+                select(LedgerMark).where(LedgerMark.tenant_id == tenant_id)
+            ).all()
+        ) == before["marks"]
+        assert len(
+            session.scalars(
+                select(LedgerNeverMail).where(LedgerNeverMail.tenant_id == tenant_id)
+            ).all()
+        ) == before["never_mail"]
+        assert len(
+            session.scalars(
+                select(LedgerConsent).where(LedgerConsent.tenant_id == tenant_id)
+            ).all()
+        ) == before["consent"]
     assert _tenant_count(owner_engine, tenant_id, "audit_log") > audit_before_contact
     contact_audit = audit_after(owner_engine, tenant_id, "contact.delete")[-1]
     assert contact_audit["contact_id"] == contact_id
@@ -476,8 +543,14 @@ def test_list_and_contact_delete_semantics_and_refusals(
     assert contact_refused.json()["error"] == "contact_has_messages"
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        assert session.get(List, world.list_id) is not None
-        assert session.get(Contact, world.contact_id) is not None
+        assert session.scalar(
+            select(List).where(List.tenant_id == tenant_id, List.id == world.list_id)
+        ) is not None
+        assert session.scalar(
+            select(Contact).where(
+                Contact.tenant_id == tenant_id, Contact.id == world.contact_id
+            )
+        ) is not None
     assert audit_after(owner_engine, tenant_id, "list.delete_refused")[-1]["reason_code"] == (
         "list_has_campaigns"
     )
@@ -618,7 +691,11 @@ def test_import_valid_rows_marks_report_and_audit(
 
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        contacts = list(session.scalars(select(Contact)).all())
+        contacts = list(
+            session.scalars(
+                select(Contact).where(Contact.tenant_id == tenant_id)
+            ).all()
+        )
         assert len(contacts) == 4
         by_email = {c.email_hash: c for c in contacts}
         assert set(by_email) == {
@@ -631,7 +708,11 @@ def test_import_valid_rows_marks_report_and_audit(
         for contact in contacts:
             assert b"example.com" not in bytes(contact.email_enc)
             assert contact.company_key
-        marks = list(session.scalars(select(LedgerMark)).all())
+        marks = list(
+            session.scalars(
+                select(LedgerMark).where(LedgerMark.tenant_id == tenant_id)
+            ).all()
+        )
         email_marks = {
             m.recipient_key
             for m in marks
@@ -642,7 +723,11 @@ def test_import_valid_rows_marks_report_and_audit(
             "henry@example.com",
         )}
         assert all(m.source_list_id == uuid.UUID(list_id) for m in marks)
-        assert len(session.scalars(select(ListMembership)).all()) == 4
+        assert len(
+            session.scalars(
+                select(ListMembership).where(ListMembership.tenant_id == tenant_id)
+            ).all()
+        ) == 4
     audit = audit_rows(owner_engine, tenant_id, "list.import")
     assert len(audit) == 1
     after = audit[0].after_json
@@ -763,9 +848,21 @@ def test_import_500_rows_succeeds_and_marks_every_accepted_contact(
     assert len(report["rows"]) == 500
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)
-        assert len(session.scalars(select(Contact)).all()) == 500
-        assert len(session.scalars(select(ListMembership)).all()) == 500
-        marks = list(session.scalars(select(LedgerMark)).all())
+        assert len(
+            session.scalars(
+                select(Contact).where(Contact.tenant_id == tenant_id)
+            ).all()
+        ) == 500
+        assert len(
+            session.scalars(
+                select(ListMembership).where(ListMembership.tenant_id == tenant_id)
+            ).all()
+        ) == 500
+        marks = list(
+            session.scalars(
+                select(LedgerMark).where(LedgerMark.tenant_id == tenant_id)
+            ).all()
+        )
         assert len([m for m in marks if m.recipient_scope == "email"]) == 500
         assert all(m.mark == "popia" for m in marks)
     client.close()
