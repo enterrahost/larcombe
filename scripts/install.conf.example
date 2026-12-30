@@ -1,0 +1,80 @@
+# Larcombe installer configuration example (public-safe placeholders).
+#
+# Copy this file outside the repository (for example to
+# /root/larcombe-install.conf, mode 0600), replace the example values, then:
+#   sudo bash scripts/install.sh --dry-run --config /root/larcombe-install.conf
+#   sudo bash scripts/install.sh --config /root/larcombe-install.conf
+#
+# Format: one KEY=VALUE per line; # comments only on their own line; no inline
+# comments after values. CLI options override config values. The installer is
+# non-interactive when DOMAIN, ADMIN_EMAIL and ADMIN_CIDRS are supplied (or
+# pass --non-interactive). Do not commit real hostnames, owner/worker IPs,
+# email addresses or secrets.
+
+# Absolute canonical install root for app, venv, env and backups. Must be a
+# dedicated directory under /opt, /srv, /mnt or /data with no symlink
+# components, '.'/'..' segments or backups/secrets components.
+INSTALL_DIR=/opt/larcombe
+
+# Canonical browser hostname (A/AAAA or CNAME must point at this host).
+DOMAIN=larcombe.example
+
+# URL path prefix (non-root). Must match the portal's LARCOMBE_ROOT_PATH.
+ROOT_PATH=/larcombe
+
+# Loopback port for the Uvicorn app behind nginx.
+APP_PORT=8000
+
+# PostgreSQL database name (lowercase identifier; created if missing).
+DB_NAME=larcombe
+
+# First owner tenant slug, email address and optional display name.
+ADMIN_TENANT_SLUG=larcombe
+ADMIN_EMAIL=owner@larcombe.example
+ADMIN_DISPLAY_NAME=Larcombe Owner
+
+# Comma-separated admin/operator IP or CIDR allowlist for the portal, static
+# assets, /healthz and /api/v1/. Host-only CIDRs are recommended (use /32 or
+# /128). Loopback is always added. Documentation ranges are shown here; replace
+# them with the real owner/operator egress addresses on the host.
+ADMIN_CIDRS=203.0.113.10/32,2001:db8::10/128
+
+# Comma-separated Sender App egress IP/CIDR allowlist for /api/v1/. Optional;
+# loopback is always allowed. Leave empty if the Sender App runs locally.
+WORKER_CIDRS=
+
+# TLS: either provide existing fullchain/private-key paths, OR set NO_TLS=true.
+# For a public hostname, NO_TLS=true installs an HTTP-only nginx site intended
+# for use behind an external TLS terminator or before obtaining a certificate;
+# the app origin stays https and the portal is not usable over plain HTTP from
+# the public internet. Configure TLS before real use. With certbot, obtain the
+# certificate first (DNS-01 or standalone on port 80), then re-run with
+# --upgrade --tls-cert ... --tls-key ... .
+NO_TLS=true
+#TLS_CERT=/etc/letsencrypt/live/larcombe.example/fullchain.pem
+#TLS_KEY=/etc/letsencrypt/live/larcombe.example/privkey.pem
+
+# Set to true to skip nginx installation/configuration (use your own reverse
+# proxy; adapt deploy/nginx templates and docs/install.md).
+NO_NGINX=false
+
+# Set to true to skip GPG backup key/config/service/timer. The backup database
+# role is still created. To enable backups later on an existing install, run
+# --upgrade with --enable-backup (or ENABLE_BACKUP=true) to explicitly
+# generate a new backup key/config; plain --upgrade never rotates keys.
+NO_BACKUP=false
+#ENABLE_BACKUP=true
+
+# Daily backup time in UTC (HH:MM). The timer is generated from this value.
+BACKUP_TIME_UTC=02:15
+
+# Root-only custody directory for the backup GPG private key and passphrase.
+# Must be a dedicated root-owned 0700 canonical directory under /root, /opt,
+# /srv or /var/lib on the root disk (not /tmp, /var/backups, the web root or
+# inside INSTALL_DIR).
+CUSTODY_DIR=/root/larcombe-backup-key-custody
+
+# Upgrade-only recovery: explicitly run first-owner bootstrap again for a
+# partial fresh install. Requires ADMIN_EMAIL; normal upgrades never issue
+# invites. Uncomment only when recovering.
+#BOOTSTRAP=true
