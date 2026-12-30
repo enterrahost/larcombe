@@ -16,6 +16,12 @@ MODULE_METADATA = {
     "strictness": 10,
     "sticky_mark": None,
     "contract_version": "1",
+    "unsubscribe_link": {
+        "sequence": "required",
+        "follow_up": "required",
+        "reply": "required",
+    },
+    "unsubscribe_wording": "Unsubscribe: {url}",
     "policy_schema": {
         "type": "object",
         "additionalProperties": False,

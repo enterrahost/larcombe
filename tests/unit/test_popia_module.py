@@ -178,6 +178,12 @@ def test_metadata_and_protocol_shape() -> None:
     assert mod.jurisdictions == ("ZA",)
     assert mod.strictness == 50 and mod.sticky_mark == "popia"
     assert mod.contract_version == "1"
+    assert mod.unsubscribe_link == {
+        "consent_request": "forbidden",
+        "follow_up": "allowed",
+        "reply": "allowed",
+    }
+    assert mod.unsubscribe_wording is None
     assert DEFAULT_CONSENT_SCOPE == "goods/services described in the approved consent request"
     assert mod.requires == frozenset(
         {
@@ -201,6 +207,8 @@ def test_metadata_and_protocol_shape() -> None:
     assert MODULE_METADATA["sticky_mark"] == mod.sticky_mark
     assert MODULE_METADATA["contract_version"] == mod.contract_version
     assert MODULE_METADATA["policy_schema"] == mod.policy_schema
+    assert MODULE_METADATA["unsubscribe_link"] == mod.unsubscribe_link
+    assert MODULE_METADATA["unsubscribe_wording"] == mod.unsubscribe_wording
 
 
 def test_assess_consent_request_allowed_claims_one_shot() -> None:
@@ -546,6 +554,34 @@ def test_content_guard_opt_out_line_with_url_is_rejected() -> None:
     assert_explainable(result.reasons)
 
 
+def test_content_guard_forbids_unsubscribe_variable_in_consent_request() -> None:
+    body = NEUTRAL_BODY.replace(
+        "Reply STOP to opt out.",
+        "Reply STOP to opt out.\n{{unsubscribe_url}}",
+    )
+    result = module().content_guard(draft_context(body=body))
+    assert result.ok is False
+    assert "link_not_allowed" in result.reasons
+    assert "unresolved_placeholder" in result.reasons
+    assert_explainable(result.reasons)
+
+    subject_result = module().content_guard(
+        draft_context(subject="Permission {{unsubscribe_url}}")
+    )
+    assert subject_result.ok is False
+    assert "link_not_allowed" in subject_result.reasons
+
+
+def test_follow_up_and_reply_allowed_mode_does_not_require_a_url() -> None:
+    body = (
+        "Hi Alex,\n\nHere is the information you asked for.\n\n"
+        "Acme (Pty) Ltd\nReply STOP to opt out."
+    )
+    for kind in ("follow_up", "reply"):
+        result = module().content_guard(draft_context(message_kind=kind, body=body))
+        assert result.ok is True, (kind, result.reasons)
+
+
 def test_follow_up_and_reply_allow_normal_content_but_need_identity_and_opt_out() -> None:
     mod = module()
     normal = (
@@ -654,6 +690,7 @@ def test_every_code_explains_to_declared_official_source() -> None:
     mod = module()
     source_ids = {source.id for source in mod.sources}
     assert mod.REASON_CODES
+    assert "outside_consent_scope" not in mod.REASON_CODES
     for code in mod.REASON_CODES:
         explanation = mod.explain(code)
         assert explanation.text
@@ -661,3 +698,21 @@ def test_every_code_explains_to_declared_official_source() -> None:
         assert set(explanation.source_ids) <= source_ids
     with pytest.raises(KeyError):
         mod.explain("does_not_exist")
+
+
+def test_g6_recorded_codes_have_expected_sources() -> None:
+    mod = module()
+    expected = {
+        "ZA-POPIA-S69",
+        "ZA-POPIA-REG6",
+        "ZA-POPIA-ACT-S11",
+        "ZA-POPIA-DM-GUIDANCE",
+    }
+    for code in (
+        "unsubscribe_recorded",
+        "opt_out_recorded",
+        "negative_reply_recorded",
+    ):
+        explanation = mod.explain(code)
+        assert explanation.text
+        assert set(explanation.source_ids) == expected

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% set intent_labels = {'positive': 'Positive', 'opt_out': 'Opt-out', 'negative': 'Negative', 'auto_reply': 'Auto-reply', 'unknown': 'Unknown'} %}
+{% set intent_variants = {'positive': 'success', 'opt_out': 'danger', 'negative': 'danger', 'auto_reply': 'warning', 'unknown': 'info'} %}
+{% set state_variants = {'draft': 'info', 'approved': 'success', 'held': 'warning', 'pending_review': 'warning', 'dispatched': 'info', 'sent': 'success', 'possibly_sent': 'danger', 'failed': 'danger', 'replied': 'success'} %}
+{% set decision_variants = {'allowed': 'success', 'denied': 'danger', 'held': 'warning'} %}
+{% block title %}Reply · Replies · Larcombe{% endblock %}
+{% block page_id %}reply-detail{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('replies_index') }}">Replies</a></p>
+    <div data-lc-component="section-header">
+      <h1 data-lc-component="heading" data-lc-level="1">Reply</h1>
+      <div data-lc-component="actions">
+        <span data-lc-component="badge" data-lc-variant="{{ intent_variants.get(reply.intent, 'info') }}">{{ intent_labels.get(reply.intent, reply.intent|default('Unknown')) }}</span>
+        {% if reply.quarantined %}<span data-lc-component="badge" data-lc-variant="warning">Quarantined</span>{% endif %}
+      </div>
+    </div>
+    <p data-lc-component="muted">{{ reply.email or '—' }} · received {{ reply.received_at|default('—') }}</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% if reply.quarantined %}
+  <p data-lc-component="alert" data-lc-variant="warning">This reply is quarantined. No consent, suppression or message state was changed automatically. An operator can review it and pause a campaign separately.{% if reply.quarantine_reason %} Reason: <code data-lc-component="code">{{ reply.quarantine_reason }}</code>.{% endif %}</p>
+  {% endif %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Reply summary</h2>
+    <dl data-lc-component="details">
+      <div><dt>From</dt><dd>{{ reply.email or '—' }}</dd></div>
+      <div><dt>Subject</dt><dd>{{ reply.subject or '—' }}</dd></div>
+      <div><dt>Received</dt><dd>{{ reply.received_at|default('—') }}</dd></div>
+      <div><dt>Intent</dt><dd><span data-lc-component="badge" data-lc-variant="{{ intent_variants.get(reply.intent, 'info') }}">{{ intent_labels.get(reply.intent, reply.intent|default('Unknown')) }}</span></dd></div>
+      <div><dt>Matched</dt><dd>{% if reply.matched %}<span data-lc-component="badge" data-lc-variant="success">Matched</span>{% else %}<span data-lc-component="badge" data-lc-variant="warning">Not matched</span>{% endif %}</dd></div>
+      <div><dt>Matches recipient</dt><dd>{% if reply.reply_matches_recipient is defined and reply.reply_matches_recipient is not none %}{{ 'Yes' if reply.reply_matches_recipient else 'No' }}{% else %}—{% endif %}</dd></div>
+      <div><dt>Processed</dt><dd>{% if reply.processed %}<span data-lc-component="badge" data-lc-variant="success">Processed</span>{% if reply.processed_at %} <span data-lc-component="muted">{{ reply.processed_at }}</span>{% endif %}{% else %}<span data-lc-component="badge" data-lc-variant="warning">Pending</span>{% endif %}</dd></div>
+      <div><dt>Evidence</dt><dd>{% if reply.evidence_ref %}<code data-lc-component="code">{{ reply.evidence_ref }}</code>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+      <div><dt>Matched message</dt><dd>{% if reply.matched_message_id %}<a href="{{ request.url_for('message_detail', message_id=reply.matched_message_id) }}">View message</a>{% if reply.message_state %} <span data-lc-component="badge" data-lc-variant="{{ state_variants.get(reply.message_state, 'info') }}">{{ reply.message_state|replace('_', ' ')|capitalize }}</span>{% endif %}{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+      <div><dt>Campaign</dt><dd>{% if reply.matched_campaign_id %}<a href="{{ request.url_for('campaign_detail', campaign_id=reply.matched_campaign_id) }}">{{ reply.matched_campaign_name or 'Campaign' }}</a>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+      <div><dt>Quarantine reason</dt><dd>{% if reply.quarantine_reason %}<code data-lc-component="code">{{ reply.quarantine_reason }}</code>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+    </dl>
+    {% if reply.classification is defined and reply.classification %}
+    <h3>Classification</h3>
+    <dl data-lc-component="details">
+      {% if reply.classification.matched_rule is defined and reply.classification.matched_rule %}<div><dt>Matched rule</dt><dd><code data-lc-component="code">{{ reply.classification.matched_rule }}</code></dd></div>{% endif %}
+      {% if reply.classification.auto_reply_source is defined and reply.classification.auto_reply_source %}<div><dt>Auto-reply source</dt><dd><code data-lc-component="code">{{ reply.classification.auto_reply_source }}</code></dd></div>{% endif %}
+      {% if reply.classification.truncated is defined and reply.classification.truncated is not none %}<div><dt>Truncated</dt><dd>{{ 'Yes' if reply.classification.truncated else 'No' }}</dd></div>{% endif %}
+      {% if reply.classification.opt_out_text_in_auto_reply is defined and reply.classification.opt_out_text_in_auto_reply is not none %}<div><dt>Opt-out text in auto-reply</dt><dd>{{ 'Yes' if reply.classification.opt_out_text_in_auto_reply else 'No' }}</dd></div>{% endif %}
+    </dl>
+    {% endif %}
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Reply body</h2>
+    <p data-lc-component="hint">Visible only to authorised users in this workspace. Reply text is never written to the audit log.</p>
+    <pre data-lc-component="letter">{{ reply.body|default('') }}</pre>
+  </section>
+
+  {% if decision is defined and decision %}
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Compliance decision</h2>
+    <div data-lc-component="decision-header">
+      <span data-lc-component="badge" data-lc-variant="{{ decision_variants.get(decision.decision|default(''), 'info') }}">{{ decision.decision|default('Recorded')|capitalize }}</span>
+      {% if decision.reason_code %}<code data-lc-component="code">{{ decision.reason_code }}</code>{% endif %}
+    </div>
+    {% if decision.explanation %}<p data-lc-component="explanation">{{ decision.explanation }}</p>{% endif %}
+    {% if decision.sources is defined and decision.sources %}
+    <ul data-lc-component="citations" aria-label="Cited sources">
+      {% for s in decision.sources %}
+      <li>
+        <a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.title }}</a>
+        {% if s.official %}<span data-lc-component="badge" data-lc-variant="success">Official</span>{% endif %}
+        <span data-lc-component="citation-url">{{ s.url }}</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Follow-up</h2>
+    {% if reply.follow_up_message_id %}
+    <p data-lc-component="muted">A follow-up draft exists for this reply.</p>
+    <div data-lc-component="form-actions">
+      {% if can_manage|default(false) %}
+      <a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('follow_up_edit', message_id=reply.follow_up_message_id) }}">Edit follow-up draft</a>
+      {% endif %}
+      <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('message_detail', message_id=reply.follow_up_message_id) }}">View follow-up message</a>
+    </div>
+    {% elif can_manage|default(false) and can_create_follow_up|default(false) %}
+    <p data-lc-component="muted">Create a follow-up draft for the replying contact. It starts as a draft and is never sent without explicit approval.</p>
+    <form method="post" action="{{ request.url_for('reply_follow_up_create', reply_id=reply.id) }}" data-lc-form="reply-follow-up-create">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Create follow-up draft</button>
+    </form>
+    {% else %}
+    <p data-lc-component="muted">{% if can_manage|default(false) %}A follow-up draft cannot be created yet. The replying contact must exist in this workspace and be a member of the source list; add the contact or list membership first, then return here.{% else %}No follow-up draft is linked to this reply. You have read-only access.{% endif %}</p>
+    {% if skip_reason is defined and skip_reason %}<p data-lc-component="hint">Reason: <code data-lc-component="code">{{ skip_reason }}</code>.</p>{% endif %}
+    {% if follow_up_note is defined and follow_up_note %}<p data-lc-component="hint">{{ follow_up_note }}</p>{% endif %}
+    {% endif %}
+  </section>
+
+  <div data-lc-component="form-actions">
+    <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('replies_index') }}">Back to replies</a>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en" data-lc-theme="system-default">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>{% block title %}Email preferences{% endblock %}</title>
+  <link rel="stylesheet" href="{{ request.url_for('static', path='css/style.css') }}" data-lc-style="system-default">
+  {% if custom_css_url is defined and custom_css_url %}<link rel="stylesheet" href="{{ custom_css_url }}" data-lc-style="custom">{% endif %}
+  {% if theme_css_url is defined and theme_css_url %}<link rel="stylesheet" href="{{ theme_css_url }}" data-lc-style="tenant-theme">{% endif %}
+</head>
+<body data-lc-page="{% block page_id %}unsubscribe{% endblock %}">
+  <a data-lc-component="skip-link" href="#main">Skip to content</a>
+  <main id="main" data-lc-region="main">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

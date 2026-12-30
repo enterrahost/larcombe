@@ -92,7 +92,7 @@ class WorkerConfig:
 
 @dataclass(frozen=True)
 class ImapConfig:
-    """IMAP settings parsed/validated now; inactive until G6."""
+    """IMAP reply-polling settings (active when ``enabled`` is true)."""
 
     enabled: bool = False
     host: str = ""
@@ -101,6 +101,12 @@ class ImapConfig:
     username: str = ""
     password_env: str = ""
     mailbox: str = "INBOX"
+    poll_seconds: float = 60.0
+    max_backoff_seconds: float = 300.0
+    max_messages_per_poll: int = 20
+    max_message_bytes: int = 131072
+    mark_seen: bool = False
+    own_addresses: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -119,6 +125,8 @@ class SenderAppConfig:
         names = [self.worker.token_env]
         if self.provider.username and self.provider.password_env:
             names.append(self.provider.password_env)
+        if self.imap.enabled and self.imap.password_env:
+            names.append(self.imap.password_env)
         return tuple(names)
 
     def redacted_summary(self) -> str:
@@ -127,7 +135,7 @@ class SenderAppConfig:
         provider = self.provider
         worker = self.worker
         auth = "username+env password" if provider.username else "no auth"
-        return (
+        summary = (
             f"control_plane={cp.url} timeout={cp.timeout_seconds:g}s "
             f"verify_tls={str(cp.verify_tls).lower()}; "
             f"sender_from=<{self.sender.from_address}>; "
@@ -137,6 +145,14 @@ class SenderAppConfig:
             f"max_backoff={worker.max_backoff_seconds:g}s state_dir={worker.state_dir}; "
             f"imap_enabled={str(self.imap.enabled).lower()}"
         )
+        if self.imap.enabled:
+            imap_summary = (
+                f" imap={self.imap.host}:{self.imap.port} transport={self.imap.transport} "
+                f"mailbox={self.imap.mailbox} poll={self.imap.poll_seconds:g}s "
+                f"mark_seen={str(self.imap.mark_seen).lower()}"
+            )
+            return summary + imap_summary
+        return summary
 
 
 def _check_permissions(path: Path) -> None:
@@ -388,23 +404,63 @@ def _parse_worker(data: dict) -> WorkerConfig:
     )
 
 
+def _parse_own_addresses(table: dict) -> tuple[str, ...]:
+    """Validate optional [imap].own_addresses (bare emails, <=20, lower-cased)."""
+    if "own_addresses" not in table:
+        return ()
+    raw = table["own_addresses"]
+    if not isinstance(raw, list):
+        raise ConfigError("[imap].own_addresses must be an array of email addresses")
+    if len(raw) > 20:
+        raise ConfigError("[imap].own_addresses allows at most 20 entries")
+    addresses: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            raise ConfigError("[imap].own_addresses entries must be strings")
+        try:
+            address = validate_address_header(item, "imap.own_addresses", allow_display_name=False)
+        except ValueError as exc:
+            raise ConfigError(f"[imap].own_addresses: {exc}") from exc
+        normalized = address.lower()
+        if normalized not in addresses:
+            addresses.append(normalized)
+    return tuple(addresses)
+
+
 def _parse_imap(data: dict) -> ImapConfig:
     section = "imap"
     table = _table(data, section, required=False)
     _check_keys(
         table,
         section,
-        ("enabled", "host", "port", "transport", "username", "password_env", "mailbox"),
+        (
+            "enabled",
+            "host",
+            "port",
+            "transport",
+            "username",
+            "password_env",
+            "mailbox",
+            "poll_seconds",
+            "max_backoff_seconds",
+            "max_messages_per_poll",
+            "max_message_bytes",
+            "mark_seen",
+            "own_addresses",
+        ),
     )
     enabled = _boolean(table, section, "enabled", default=False)
     host = _string(table, section, "host", default="", allow_empty=True) or ""
-    if host and any(ord(char) <= 32 or ord(char) == 127 for char in host):
+    if host and (any(ord(char) <= 32 or ord(char) == 127 for char in host) or len(host) > 255):
         raise ConfigError(f"[{section}].host must not contain whitespace or control characters")
     transport = _string(table, section, "transport", default="implicit_tls") or "implicit_tls"
     if transport not in TRANSPORTS:
         raise ConfigError(f"[{section}].transport must be one of: {', '.join(TRANSPORTS)}")
-    port = _integer(table, section, "port", default=993, minimum=1, maximum=65535)
+    default_port = 993 if transport == "implicit_tls" else 143
+    port = _integer(table, section, "port", default=default_port, minimum=1, maximum=65535)
     username = _string(table, section, "username", default="", allow_empty=True) or ""
+    if username and len(username) > 320:
+        raise ConfigError(f"[{section}].username is too long")
     password_env = (
         _env_name(
             _string(table, section, "password_env", default="", allow_empty=True),
@@ -414,11 +470,38 @@ def _parse_imap(data: dict) -> ImapConfig:
         )
         or ""
     )
-    mailbox = _string(table, section, "mailbox", default="INBOX") or "INBOX"
-    if enabled:
-        raise ConfigError("[imap].enabled must be false at G5 (IMAP is active from G6)")
+    mailbox = _string(table, section, "mailbox", default="INBOX")
+    assert mailbox is not None
+    if any(ord(char) < 32 or ord(char) == 127 for char in mailbox) or len(mailbox) > 255:
+        raise ConfigError(f"[{section}].mailbox must not contain control characters")
+    poll_seconds = _number(
+        table, section, "poll_seconds", default=60.0, minimum=5.0, maximum=3600.0
+    )
+    max_backoff_seconds = _number(
+        table, section, "max_backoff_seconds", default=300.0, minimum=1.0, maximum=3600.0
+    )
+    max_messages_per_poll = _integer(
+        table, section, "max_messages_per_poll", default=20, minimum=1, maximum=100
+    )
+    max_message_bytes = _integer(
+        table,
+        section,
+        "max_message_bytes",
+        default=131072,
+        minimum=65536,
+        maximum=1048576,
+    )
+    mark_seen = _boolean(table, section, "mark_seen", default=False)
+    own_addresses = _parse_own_addresses(table)
     if transport == "none" and host and not is_loopback_host(host):
         raise ConfigError(f"[{section}].transport='none' is allowed only for a loopback host")
+    if enabled:
+        if not host:
+            raise ConfigError(f"[{section}].host is required when imap.enabled is true")
+        if not username:
+            raise ConfigError(f"[{section}].username is required when imap.enabled is true")
+        if not password_env:
+            raise ConfigError(f"[{section}].password_env is required when imap.enabled is true")
     return ImapConfig(
         enabled=enabled,
         host=host,
@@ -427,6 +510,12 @@ def _parse_imap(data: dict) -> ImapConfig:
         username=username,
         password_env=password_env,
         mailbox=mailbox,
+        poll_seconds=poll_seconds,
+        max_backoff_seconds=max_backoff_seconds,
+        max_messages_per_poll=max_messages_per_poll,
+        max_message_bytes=max_message_bytes,
+        mark_seen=mark_seen,
+        own_addresses=own_addresses,
     )
 
 

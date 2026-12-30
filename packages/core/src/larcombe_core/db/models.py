@@ -259,6 +259,12 @@ class Campaign(Base):
             "status IN ('draft','active','paused','archived')",
             name="status",
         ),
+        CheckConstraint("origin IN ('standard','follow_up')", name="origin"),
+        CheckConstraint(
+            "follow_up_template_source IS NULL OR "
+            "follow_up_template_source IN ('tenant','placeholder')",
+            name="follow_up_template_source",
+        ),
         UniqueConstraint("tenant_id", "id"),
         ForeignKeyConstraint(
             ["tenant_id", "list_id"],
@@ -280,6 +286,12 @@ class Campaign(Base):
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     message_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    origin: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'standard'")
+    )
+    source_campaign_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    source_reply_event_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    follow_up_template_source: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'draft'"))
     paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     pause_reason: Mapped[str | None] = mapped_column(Text)
@@ -297,6 +309,7 @@ class Message(Base):
             "'possibly_sent','held','pending_review')",
             name="state",
         ),
+        CheckConstraint("origin IN ('campaign','follow_up')", name="origin"),
         UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("tenant_id", "idempotency_key"),
         ForeignKeyConstraint(
@@ -320,6 +333,14 @@ class Message(Base):
     contact_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     policy_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     message_kind: Mapped[str] = mapped_column(Text, nullable=False)
+    origin: Mapped[str] = mapped_column(
+        Text, nullable=False, server_default=text("'campaign'")
+    )
+    follow_up_reply_event_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    draft_template_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    unsubscribe_link_rendered: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     state: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'draft'"))
     subject_enc: Mapped[bytes | None] = mapped_column(BYTEA)
     body_enc: Mapped[bytes | None] = mapped_column(BYTEA)
@@ -383,6 +404,14 @@ class ReplyEvent(Base):
         ),
         UniqueConstraint("tenant_id", "id"),
         Index(
+            "uq_reply_events_tenant_idempotency",
+            "tenant_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+        Index("ix_reply_events_tenant_processed_at", "tenant_id", "processed_at"),
+        Index(
             "uq_reply_events_tenant_provider_message",
             "tenant_id",
             "provider_message_id",
@@ -407,6 +436,11 @@ class ReplyEvent(Base):
     key_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     headers_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     evidence_ref: Mapped[str | None] = mapped_column(Text)
+    from_email_enc: Mapped[bytes | None] = mapped_column(BYTEA)
+    subject_enc: Mapped[bytes | None] = mapped_column(BYTEA)
+    classification_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    reply_matches_recipient: Mapped[bool | None] = mapped_column(Boolean)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     provider_message_id: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str | None] = mapped_column(Text)
     received_at: Mapped[datetime] = mapped_column(

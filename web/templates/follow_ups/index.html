@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% set current_state = state if state is defined and state else '' %}
+{% set state_variants = {'draft': 'info', 'held': 'warning', 'pending_review': 'warning', 'approved': 'success', 'dispatched': 'info', 'sent': 'success', 'possibly_sent': 'danger', 'failed': 'danger', 'replied': 'success'} %}
+{% set eligible_states = ['draft', 'held', 'pending_review'] %}
+{% set state_tabs = [('', 'All'), ('draft', 'Draft'), ('held', 'Held'), ('pending_review', 'Needs review'), ('approved', 'Approved'), ('sent', 'Sent'), ('replied', 'Replied')] %}
+{% block title %}Follow-ups · Larcombe{% endblock %}
+{% block page_id %}follow-ups{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Outreach</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Follow-ups</h1>
+    <p data-lc-component="muted">Follow-up drafts created from positive replies on POPIA consent requests. Drafts are never sent automatically; each one needs an operator to review and approve it.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+
+  <nav data-lc-component="tabs" aria-label="Follow-up filters">
+    {% for key, label in state_tabs %}
+    <a href="{{ request.url_for('follow_ups_index') }}{% if key %}?state={{ key }}{% endif %}"{% if current_state == key %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>{% if current_state %}Follow-ups — {{ current_state|replace('_', ' ')|lower }}{% else %}All follow-ups{% endif %}</h2>
+      <span data-lc-component="count">{{ total|default(0) }} in total</span>
+    </div>
+    {% if messages|default([]) %}
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table" data-lc-follow-ups>
+        <thead>
+          <tr><th>Campaign</th><th>Recipient</th><th>Subject</th><th>State</th><th>Template</th><th>Source and consent</th><th><span data-lc-component="visually-hidden">Actions</span></th></tr>
+        </thead>
+        <tbody>
+          {% for m in messages %}
+          <tr data-lc-follow-up-row data-lc-follow-up-id="{{ m.id }}" data-lc-message-state="{{ m.state }}">
+            <td><a href="{{ request.url_for('campaign_detail', campaign_id=m.campaign_id) }}">{{ m.campaign_name or 'Follow-up' }}</a> <span data-lc-component="badge">Follow-up</span></td>
+            <td><a href="{{ request.url_for('message_detail', message_id=m.id) }}">{{ m.display_name or m.email }}</a><br><span data-lc-component="muted">{{ m.email }}</span></td>
+            <td>{{ (m.subject_preview or '—')|truncate(70, true, '…') }}</td>
+            <td><span data-lc-component="badge" data-lc-variant="{{ state_variants.get(m.state, 'info') }}">{{ m.state|replace('_', ' ')|capitalize }}</span></td>
+            <td>{% if m.placeholder or m.follow_up_template_source == 'placeholder' %}<span data-lc-component="badge" data-lc-variant="warning" data-lc-placeholder-badge>Needs review — placeholder template</span>{% else %}<span data-lc-component="muted">Configured template</span>{% endif %}</td>
+            <td>
+              {% if m.source_reply_id %}<a href="{{ request.url_for('reply_detail', reply_id=m.source_reply_id) }}">Source reply</a>{% endif %}
+              {% if m.source_message_id %} · <a href="{{ request.url_for('message_detail', message_id=m.source_message_id) }}">Source message</a>{% endif %}
+              {% if m.consent_recorded %}<br><span data-lc-component="badge" data-lc-variant="success">Consent recorded</span>{% endif %}
+              {% if m.error %}<br><span data-lc-component="hint">Hold: <code data-lc-component="code">{{ m.error }}</code></span>{% endif %}
+            </td>
+            <td>
+              <div data-lc-component="actions">
+                {% if can_manage|default(false) and m.state in eligible_states %}
+                <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('follow_up_edit', message_id=m.id) }}">Edit draft</a>
+                <form method="post" action="{{ request.url_for('message_approve', message_id=m.id) }}" data-lc-component="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+                  <input type="hidden" name="next" value="{{ request.url.path }}">
+                  <button type="submit" data-lc-component="button" data-lc-variant="secondary" data-lc-size="small">Approve</button>
+                </form>
+                {% endif %}
+                <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('message_detail', message_id=m.id) }}">Details</a>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p data-lc-component="empty">No follow-up drafts match this filter. A draft is created only from a positive reply on a POPIA consent request when the replying contact exists and is a member of the source list.</p>
+    {% endif %}
+    {% set page_path = request.url_for('follow_ups_index') %}
+    {% set page_query = {'state': current_state} %}
+    {% include "partials/pagination.html" %}
+  </section>
+</div>
+{% endblock %}

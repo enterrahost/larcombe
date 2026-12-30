@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% set d = dns|default({}) %}
+{% set st_labels = {'found': 'Record found', 'not_found': 'Record not found', 'error': 'Check error'} %}
+{% set st_variants = {'found': 'success', 'not_found': 'warning', 'error': 'danger'} %}
+{% block title %}DNS diagnostics · Settings · Larcombe{% endblock %}
+{% block page_id %}settings-dns{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Settings</p>
+    <h1 data-lc-component="heading" data-lc-level="1">DNS diagnostics</h1>
+    <p data-lc-component="muted">Look up the SPF, DKIM and DMARC records for a sending domain. This is diagnostics only: it never changes your DNS, sends mail or certifies a message.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% include "settings/_tabs.html" %}
+  {% if not can_manage|default(false) %}
+  <p data-lc-component="alert" data-lc-variant="info">You have read-only access. Changing DNS settings requires an owner or operator.</p>
+  {% endif %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Domain and selector</h2>
+    {% if not domains|default([]) %}
+    <p data-lc-component="alert" data-lc-variant="warning">No sending domains are configured for this workspace. Add a sending domain before checking DNS records.</p>
+    {% endif %}
+    {% if can_manage|default(false) %}
+    <form method="post" action="{{ request.url_for('settings_dns_update') }}" data-lc-form="dns-update" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <div data-lc-component="form-grid">
+        <div data-lc-component="field">
+          <label for="dns-domain">Sending domain</label>
+          <select id="dns-domain" name="domain" required>
+            {% if not domains|default([]) %}<option value="">No domains configured</option>{% endif %}
+            {% for dom in domains|default([]) %}
+            <option value="{{ dom }}"{% if d.domain and d.domain|string == dom|string %} selected{% endif %}>{{ dom }}</option>
+            {% endfor %}
+          </select>
+          <p data-lc-component="hint">Choose one of this workspace's sending domains.</p>
+        </div>
+        <div data-lc-component="field">
+          <label for="dns-selector">DKIM selector</label>
+          <input id="dns-selector" name="selector" type="text" maxlength="100" value="{{ d.selector or '' }}" placeholder="mail" autocomplete="off" spellcheck="false">
+          <p data-lc-component="hint">The selector used in <code data-lc-component="code">&lt;selector&gt;._domainkey.&lt;domain&gt;</code>, for example <code data-lc-component="code">mail</code> or <code data-lc-component="code">default</code>.</p>
+        </div>
+        <div data-lc-component="field">
+          <label for="dns-mode">When records are missing or invalid</label>
+          <select id="dns-mode" name="mode" required>
+            {% for mode, label in [('warn', 'Warn only (default)'), ('hold', 'Hold messages until the records are fixed')] %}
+            <option value="{{ mode }}"{% if d.mode|default('warn') == mode %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <p data-lc-component="hint">Warn only shows a note; it has no send effect. Holding is an explicit opt-in: approval, pre-flight and leasing hold messages while a blocking DNS problem exists.</p>
+        </div>
+      </div>
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Save DNS settings</button>
+    </form>
+    {% else %}
+    <dl data-lc-component="details">
+      <div><dt>Domain</dt><dd>{{ d.domain|default('—') }}</dd></div>
+      <div><dt>DKIM selector</dt><dd>{{ d.selector|default('—') }}</dd></div>
+      <div><dt>Mode</dt><dd>{{ d.mode or 'warn' }}</dd></div>
+    </dl>
+    {% endif %}
+    <div data-lc-component="form-actions">
+      {% if d.domain %}
+      <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('settings_dns') }}?check=1" data-lc-dns-check>Check now</a>
+      {% else %}
+      <span data-lc-component="hint">Save a sending domain and DKIM selector first, then run Check now.</span>
+      {% endif %}
+      {% if docs_url is defined and docs_url %}<a data-lc-component="button" data-lc-variant="quiet" href="{{ docs_url }}">DNS setup notes</a>{% endif %}
+    </div>
+    <p data-lc-component="hint">Check now only reads public DNS records. Results are cached briefly in memory; a warning here does not by itself stop a message unless the mode is hold.</p>
+  </section>
+
+  {% if result is defined and result %}
+  {% set r = result %}
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-dns-result>
+    <div data-lc-component="section-header">
+      <h2>Check result</h2>
+      <span data-lc-component="badge">Diagnostic</span>
+    </div>
+    <p data-lc-component="muted">{{ r.domain|default('—') }}{% if r.selector %} · selector <code data-lc-component="code">{{ r.selector }}</code>{% endif %} · checked {{ r.checked_at|default('—') }}{% if r.cached is defined and r.cached %} (cached){% endif %}</p>
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table" data-lc-dns-records>
+        <thead><tr><th>Record</th><th>Result</th><th>Details</th></tr></thead>
+        <tbody>
+          {% for key, label, rec in [('spf', 'SPF', r.spf), ('dkim', 'DKIM', r.dkim), ('dmarc', 'DMARC', r.dmarc)] %}
+          {% set st = rec.status|default('error') if rec is defined and rec else 'error' %}
+          <tr data-lc-dns-record="{{ key }}" data-lc-dns-status="{{ st }}">
+            <td><strong>{{ label }}</strong></td>
+            <td><span data-lc-component="badge" data-lc-variant="{{ st_variants.get(st, 'info') }}">{{ st_labels.get(st, 'Check error') }}</span></td>
+            <td>
+              {% if rec is defined and rec %}
+              {% if rec.summary %}<p data-lc-component="explanation">{{ rec.summary }}</p>{% endif %}
+              {% if rec.records is defined and rec.records %}
+              <ul data-lc-component="merge-help">
+                {% for value in rec.records %}<li><code data-lc-component="code">{{ value|truncate(300, true, '…') }}</code></li>{% endfor %}
+              </ul>
+              {% endif %}
+              {% if rec.warnings is defined and rec.warnings %}
+              <ul data-lc-component="merge-help" aria-label="{{ label }} warnings">
+                {% for warning in rec.warnings %}<li><span data-lc-component="badge" data-lc-variant="warning">Warning</span> <code data-lc-component="code">{{ warning }}</code></li>{% endfor %}
+              </ul>
+              {% endif %}
+              {% else %}<span data-lc-component="muted">—</span>{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if r.warnings is defined and r.warnings %}
+    <p data-lc-component="hint">Warnings: {% for warning in r.warnings %}<code data-lc-component="code">{{ warning }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
+    {% if r.errors is defined and r.errors %}
+    <p data-lc-component="alert" data-lc-variant="warning">The resolver reported an error: {% for error in r.errors %}<code data-lc-component="code">{{ error }}</code>{% if not loop.last %}, {% endif %}{% endfor %}. Try again later; a resolver failure is not a DNS record verdict.</p>
+    {% endif %}
+    <p data-lc-component="hint">These are diagnostic results, not a compliance certificate. Missing or warning records should be fixed with your DNS provider.</p>
+  </section>
+  {% elif check_requested is defined and check_requested %}
+  <p data-lc-component="empty">No check result is available. Check the domain and selector, then try Check now again.</p>
+  {% endif %}
+</div>
+{% endblock %}

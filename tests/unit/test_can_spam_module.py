@@ -146,6 +146,12 @@ def test_metadata_and_protocol_shape() -> None:
     assert mod.jurisdictions == ("US",)
     assert mod.strictness == 10 and mod.sticky_mark is None
     assert mod.contract_version == "1"
+    assert mod.unsubscribe_link == {
+        "sequence": "required",
+        "follow_up": "required",
+        "reply": "required",
+    }
+    assert mod.unsubscribe_wording == "Unsubscribe: {url}"
     assert mod.requires == frozenset(
         {"ledger.never_mail", "content.guard", "audit.append"}
     )
@@ -160,6 +166,8 @@ def test_metadata_and_protocol_shape() -> None:
     assert MODULE_METADATA["sticky_mark"] == mod.sticky_mark
     assert MODULE_METADATA["contract_version"] == mod.contract_version
     assert MODULE_METADATA["policy_schema"] == mod.policy_schema
+    assert MODULE_METADATA["unsubscribe_link"] == mod.unsubscribe_link
+    assert MODULE_METADATA["unsubscribe_wording"] == mod.unsubscribe_wording
 
 
 @pytest.mark.parametrize(
@@ -237,10 +245,51 @@ def test_content_guard_reason_codes_explain() -> None:
         "missing_opt_out_line",
         "missing_postal_address",
         "deceptive_subject",
+        "missing_unsubscribe_url",
+        "unsubscribe_recorded",
+        "opt_out_recorded",
+        "negative_reply_recorded",
     ):
         explanation = mod.explain(code)
         assert explanation.text
         assert set(explanation.source_ids) <= {source.id for source in mod.sources}
+
+
+@pytest.mark.parametrize("kind", ["sequence", "follow_up", "reply"])
+def test_content_guard_requires_unsubscribe_url_for_required_kinds(kind) -> None:
+    mod = module()
+    body = BODY.replace("https://example.com/guide", "our new guide")
+    result = mod.content_guard(draft_context(message_kind=kind, body=body))
+    assert result.ok is False
+    assert "missing_unsubscribe_url" in result.reasons
+    assert mod.explain("missing_unsubscribe_url").source_ids == (
+        "US-CANSPAM-STATUTE",
+        "US-CANSPAM-RULE",
+        "US-FTC-GUIDE",
+    )
+
+
+def test_content_guard_required_url_is_mode_aware() -> None:
+    mod = CanSpamModule()
+    body = BODY.replace("https://example.com/guide", "our new guide")
+    mod.unsubscribe_link = {
+        "sequence": "allowed",
+        "follow_up": "allowed",
+        "reply": "allowed",
+    }
+    result = mod.content_guard(draft_context(body=body))
+    assert result.ok is True, result.reasons
+
+
+def test_required_mode_without_wording_still_requires_a_url() -> None:
+    mod = CanSpamModule()
+    mod.unsubscribe_wording = None
+    no_url = mod.content_guard(
+        draft_context(body=BODY.replace("https://example.com/guide", "our new guide"))
+    )
+    assert no_url.ok is False and "missing_unsubscribe_url" in no_url.reasons
+    with_url = mod.content_guard(draft_context())
+    assert with_url.ok is True, with_url.reasons
 
 
 def test_on_event_matrix() -> None:

@@ -1,0 +1,25 @@
+{% extends "public/base.html" %}
+{% block title %}{% if unsubscribed %}Unsubscribed{% else %}Stop these emails?{% endif %} · {{ tenant_display_name or 'Email preferences' }}{% endblock %}
+{% block page_id %}unsubscribe{% endblock %}
+{% block content %}
+<div data-lc-component="public-shell">
+  <section data-lc-component="card" data-lc-variant="auth" data-lc-unsubscribe>
+    {% if logo_url %}<p data-lc-component="public-logo"><img src="{{ logo_url }}" alt="{{ tenant_display_name or '' }}" width="140"></p>{% endif %}
+    <p data-lc-component="eyebrow">Email preferences</p>
+    {% if unsubscribed %}
+    <h1 data-lc-component="heading" data-lc-level="1">You have been unsubscribed</h1>
+    <p data-lc-component="muted">{% if already_unsubscribed %}You were already unsubscribed, so nothing more was needed.{% else %}We have recorded your choice.{% endif %} Future emails from {{ tenant_display_name or 'this sender' }} to {{ masked_recipient or 'your email address' }} will stop.</p>
+    <p data-lc-component="alert" data-lc-variant="info">We may keep a suppression record so we can honour your choice. You do not need to do anything else.</p>
+    {% else %}
+    <h1 data-lc-component="heading" data-lc-level="1">Stop these emails?</h1>
+    {% if intro_text %}<p data-lc-component="muted">{{ intro_text }}</p>{% endif %}
+    <p data-lc-component="muted">We will record your choice and stop sending future emails from {{ tenant_display_name or 'this sender' }} to {{ masked_recipient or 'your email address' }}. This does not delete records we must keep as required by law.</p>
+    <form method="post" action="{{ post_url }}" data-lc-form="unsubscribe-confirm">
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Unsubscribe</button>
+    </form>
+    <p data-lc-component="hint">You can also reply to the email you received and ask us to stop.</p>
+    {% endif %}
+    <p data-lc-component="hint">This page works without signing in. Your email address is not shown in full.</p>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% set b = branding|default({}) %}
+{% set pv = preview if preview is defined and preview else b %}
+{% block title %}Unsubscribe page · Settings · Larcombe{% endblock %}
+{% block page_id %}settings-unsubscribe{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Settings</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Unsubscribe page</h1>
+    <p data-lc-component="muted">Choose what recipients see on the public unsubscribe page. The page shows only your display name and a masked recipient address, never other workspace data.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% include "settings/_tabs.html" %}
+  {% if not can_manage|default(false) %}
+  <p data-lc-component="alert" data-lc-variant="info">You have read-only access. Changing the unsubscribe page requires an owner or operator.</p>
+  {% endif %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Branding and expiry</h2>
+    {% if can_manage|default(false) %}
+    <form method="post" action="{{ request.url_for('settings_unsubscribe_update') }}" data-lc-form="unsubscribe-settings" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div data-lc-component="form-grid">
+        <div data-lc-component="field">
+          <label for="unsub-display-name">Display name <span data-lc-component="optional">optional</span></label>
+          <input id="unsub-display-name" name="display_name" type="text" maxlength="100" value="{{ b.display_name or '' }}" placeholder="Uses your workspace name">
+          <p data-lc-component="hint">Up to 100 characters. Defaults to your workspace display name.</p>
+        </div>
+        <div data-lc-component="field">
+          <label for="unsub-accent">Accent colour <span data-lc-component="optional">optional</span></label>
+          <input id="unsub-accent" name="accent_color" type="text" maxlength="7" value="{{ b.accent_color or '' }}" placeholder="#2f5d50" pattern="#[0-9A-Fa-f]{6}" autocomplete="off" spellcheck="false">
+          <p data-lc-component="hint">Six-digit hex colour, for example <code data-lc-component="code">#2f5d50</code>. Applied through a same-origin stylesheet.</p>
+        </div>
+        <div data-lc-component="field">
+          <label for="unsub-logo">Logo path <span data-lc-component="optional">optional</span></label>
+          <input id="unsub-logo" name="logo_url" type="text" maxlength="300" value="{{ b.logo_url or '' }}" placeholder="/static/theme/logo.png" autocomplete="off" spellcheck="false">
+          <p data-lc-component="hint">A same-origin path only, starting with <code data-lc-component="code">/</code> (not <code data-lc-component="code">//</code>). No remote images or data URLs; no uploads yet.</p>
+        </div>
+        <div data-lc-component="field">
+          <label for="unsub-expiry">POPIA link expiry in days</label>
+          <input id="unsub-expiry" name="expiry_days" type="number" min="1" max="3650" step="1" value="{{ expiry_days|default(expiry_default|default(365)) }}" required>
+          <p data-lc-component="hint">1–3650 days; default {{ expiry_default|default(365) }}. CAN-SPAM links do not expire. If a POPIA link expires, the reply-to-opt-out route in the email footer still works.</p>
+        </div>
+      </div>
+      <div data-lc-component="field">
+        <label for="unsub-intro">Intro text <span data-lc-component="optional">optional</span></label>
+        <textarea id="unsub-intro" name="intro_text" rows="3" maxlength="500" placeholder="A short plain-text note shown above the unsubscribe button.">{{ b.intro_text or '' }}</textarea>
+        <p data-lc-component="hint">Up to 500 characters of plain text, shown before the explanation. No HTML.</p>
+      </div>
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Save unsubscribe page</button>
+    </form>
+    {% else %}
+    <dl data-lc-component="details">
+      <div><dt>Display name</dt><dd>{{ b.display_name or 'Workspace display name' }}</dd></div>
+      <div><dt>Accent colour</dt><dd>{{ b.accent_color or 'Default' }}</dd></div>
+      <div><dt>Logo path</dt><dd>{{ b.logo_url or 'None' }}</dd></div>
+      <div><dt>POPIA link expiry</dt><dd>{{ expiry_days|default(expiry_default|default(365)) }} days</dd></div>
+      <div><dt>Intro text</dt><dd>{{ b.intro_text or '—' }}</dd></div>
+    </dl>
+    {% endif %}
+    <p data-lc-component="hint">Only your display name (or the name above) and a masked recipient address appear on the public page. The recipient can unsubscribe with one button, or reply to the email to opt out. The page keeps a suppression record as required by law; it does not promise deletion of records.</p>
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-preview="unsubscribe">
+    <div data-lc-component="section-header">
+      <h2>Wording preview</h2>
+      <span data-lc-component="badge">Preview</span>
+    </div>
+    <p data-lc-component="hint">Approximate preview of the public page. Real recipients see their own masked address and a working unsubscribe button.</p>
+    <div data-lc-component="public-preview">
+      {% if pv.logo_url %}<p data-lc-component="public-logo"><img src="{{ pv.logo_url }}" alt="{{ pv.display_name or '' }}" width="140"></p>{% endif %}
+      <p data-lc-component="eyebrow">Email preferences</p>
+      <h3>Stop these emails?</h3>
+      {% if pv.intro_text %}<p data-lc-component="muted">{{ pv.intro_text }}</p>{% endif %}
+      <p data-lc-component="muted">We will record your choice and stop sending future emails from {{ pv.display_name or tenant_name or 'this sender' }} to a***@example.com. This does not delete records we must keep as required by law.</p>
+      <button type="button" data-lc-component="button" data-lc-variant="primary" disabled>Unsubscribe</button>
+      <p data-lc-component="hint">You can also reply to the email you received and ask us to stop.</p>
+    </div>
+  </section>
+</div>
+{% endblock %}

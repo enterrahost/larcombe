@@ -1,0 +1,18 @@
+{% extends "public/base.html" %}
+{% block title %}This link is not valid{% endblock %}
+{% block page_id %}unsubscribe-invalid{% endblock %}
+{% block content %}
+<div data-lc-component="public-shell">
+  <section data-lc-component="card" data-lc-variant="auth">
+    <p data-lc-component="eyebrow">Email preferences</p>
+    {% if rate_limited is defined and rate_limited %}
+    <h1 data-lc-component="heading" data-lc-level="1">Too many attempts</h1>
+    <p data-lc-component="muted">Please wait a few minutes, then use the link in your email again.</p>
+    {% else %}
+    <h1 data-lc-component="heading" data-lc-level="1">This link is not valid</h1>
+    <p data-lc-component="muted">This unsubscribe link is invalid, has expired or is no longer available.</p>
+    {% endif %}
+    <p data-lc-component="hint">If you received an email and want to stop hearing from that sender, reply to their email and ask them to stop.</p>
+  </section>
+</div>
+{% endblock %}

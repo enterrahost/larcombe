@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% set state_variants = {'draft': 'info', 'approved': 'success', 'held': 'warning', 'pending_review': 'warning', 'dispatched': 'info', 'sent': 'success', 'possibly_sent': 'danger', 'failed': 'danger', 'replied': 'success'} %}
 {% set decision_variants = {'allowed': 'success', 'denied': 'danger', 'held': 'warning'} %}
+{% set intent_labels = {'positive': 'Positive', 'opt_out': 'Opt-out', 'negative': 'Negative', 'auto_reply': 'Auto-reply', 'unknown': 'Unknown'} %}
+{% set intent_variants = {'positive': 'success', 'opt_out': 'danger', 'negative': 'danger', 'auto_reply': 'warning', 'unknown': 'info'} %}
+{% set eligible_states = ['draft', 'held', 'pending_review'] %}
 {% block title %}Message {{ message.id }} · Larcombe{% endblock %}
 {% block page_id %}message-detail{% endblock %}
 {% block content %}
@@ -9,7 +12,13 @@
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('campaign_detail', campaign_id=message.campaign_id) }}">{{ message.campaign_name|default('Campaign') }}</a></p>
     <div data-lc-component="section-header">
       <h1 data-lc-component="heading" data-lc-level="1">Message</h1>
-      <span data-lc-component="badge" data-lc-variant="{{ state_variants.get(message.state, 'info') }}">{{ message.state|replace('_', ' ')|capitalize }}</span>
+      <div data-lc-component="actions">
+        <span data-lc-component="badge" data-lc-variant="{{ state_variants.get(message.state, 'info') }}">{{ message.state|replace('_', ' ')|capitalize }}</span>
+        {% if message.origin is defined and message.origin == 'follow_up' %}<span data-lc-component="badge">Follow-up</span>{% endif %}
+        {% if message.origin is defined and message.origin == 'follow_up' and can_manage|default(false) and message.state in eligible_states %}
+        <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ request.url_for('follow_up_edit', message_id=message.id) }}">Edit draft</a>
+        {% endif %}
+      </div>
     </div>
     <p data-lc-component="muted">Read-only. This page never sends, retries or approves a message.</p>
   </header>
@@ -19,6 +28,7 @@
     <dl data-lc-component="details">
       <div><dt>Recipient</dt><dd>{{ message.display_name|default('—') }}<br><span data-lc-component="muted">{{ message.email }}</span></dd></div>
       <div><dt>Campaign</dt><dd><a href="{{ request.url_for('campaign_detail', campaign_id=message.campaign_id) }}">{{ message.campaign_name|default('—') }}</a></dd></div>
+      <div><dt>Origin</dt><dd>{{ 'Follow-up draft' if message.origin is defined and message.origin == 'follow_up' else 'Campaign' }}</dd></div>
       <div><dt>Message kind</dt><dd>{{ message.message_kind|default('—') }}</dd></div>
       <div><dt>Policy</dt><dd>{{ message.policy_name|default('—') }}</dd></div>
       <div><dt>Module</dt><dd>{{ message.module_id|default('—') }}{% if message.module_version %} <span data-lc-component="muted">v{{ message.module_version }}</span>{% endif %}</dd></div>
@@ -115,6 +125,49 @@
     {% endif %}
     <p data-lc-component="hint">Provider errors are shown sanitised. A possibly sent message is never retried automatically.</p>
   </section>
+
+  {% if follow_up_source is defined and follow_up_source %}
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-follow-up-source>
+    <div data-lc-component="section-header">
+      <h2>Follow-up source</h2>
+      {% if follow_up_source.placeholder is defined and follow_up_source.placeholder or follow_up_source.follow_up_template_source == 'placeholder' %}<span data-lc-component="badge" data-lc-variant="warning" data-lc-placeholder-badge>Needs review — placeholder template</span>{% endif %}
+    </div>
+    <dl data-lc-component="details">
+      <div><dt>Source reply</dt><dd>{% if follow_up_source.reply_id %}<a href="{{ request.url_for('reply_detail', reply_id=follow_up_source.reply_id) }}">View reply</a>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+      <div><dt>Source message</dt><dd>{% if follow_up_source.source_message_id %}<a href="{{ request.url_for('message_detail', message_id=follow_up_source.source_message_id) }}">View message</a>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+      <div><dt>Source campaign</dt><dd>{% if follow_up_source.source_campaign_id %}<a href="{{ request.url_for('campaign_detail', campaign_id=follow_up_source.source_campaign_id) }}">{{ follow_up_source.source_campaign_name or 'Source campaign' }}</a>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+      <div><dt>Consent evidence</dt><dd>{% if follow_up_source.consent_recorded is defined and follow_up_source.consent_recorded %}<span data-lc-component="badge" data-lc-variant="success">Consent recorded on the reply</span>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+      <div><dt>Template source</dt><dd>{% if follow_up_source.placeholder is defined and follow_up_source.placeholder or follow_up_source.follow_up_template_source == 'placeholder' %}<span data-lc-component="badge" data-lc-variant="warning">Placeholder — needs review</span>{% else %}<span data-lc-component="muted">Configured template</span>{% endif %}</dd></div>
+    </dl>
+  </section>
+  {% endif %}
+
+  {% if reply_events is defined and reply_events %}
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-replies>
+    <div data-lc-component="section-header">
+      <h2>Replies</h2>
+      <span data-lc-component="count">{{ reply_events|length }} linked</span>
+    </div>
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table" data-lc-message-replies>
+        <thead><tr><th>Received</th><th>Intent</th><th>Sender</th><th>Subject</th><th>Status</th><th><span data-lc-component="visually-hidden">Actions</span></th></tr></thead>
+        <tbody>
+          {% for r in reply_events %}
+          <tr data-lc-message-reply-row>
+            <td>{{ r.received_at|default('—') }}</td>
+            <td><span data-lc-component="badge" data-lc-variant="{{ intent_variants.get(r.intent, 'info') }}">{{ intent_labels.get(r.intent, r.intent|default('Unknown')) }}</span></td>
+            <td>{{ r.email|default('—') }}</td>
+            <td>{{ (r.subject or '—')|truncate(60, true, '…') }}</td>
+            <td>{% if r.quarantined %}<span data-lc-component="badge" data-lc-variant="warning">Quarantined</span>{% elif r.matched %}<span data-lc-component="badge" data-lc-variant="success">Matched</span>{% else %}<span data-lc-component="badge">Recorded</span>{% endif %}</td>
+            <td><a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('reply_detail', reply_id=r.id) }}">Details</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p data-lc-component="hint">Reply text is not shown here. Open a reply to read it; reply bodies are never written to the audit log.</p>
+  </section>
+  {% endif %}
 
   <div data-lc-component="form-actions">
     <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('campaign_detail', campaign_id=message.campaign_id) }}">Back to campaign</a>

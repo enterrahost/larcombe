@@ -14,7 +14,7 @@ But SellBird must still **receive and record any later inbound message**. A reci
 | Event | State | What SellBird may send |
 |---|---|---|
 | No request yet | `eligible` | One consent request (if no suppression) |
-| **Any mail sent** | `never_mail` | **Nothing automatic, ever** — the sent mail itself creates the block; wait for a positive reply |
+| **Any mail sent** | `ledger_send_hold` (post-send "never-mail") | **Nothing automatic while held** — the sent mail itself creates a liftable exact-email hold; wait for a positive reply |
 | Positive reply to that mail | `consented` | Follow-up allowed, within the consent scope |
 | Reply: positive ("yes, tell me more") | `consented` | Follow-up within scope, plus ordinary sequences the consent covers |
 | Reply: negative or opt-out | `declined` | Nothing; permanent never-mail |
@@ -24,13 +24,13 @@ But SellBird must still **receive and record any later inbound message**. A reci
 
 ### The key implementation consequence
 
-`never-mail` must block **automatic and human-triggered outbound from SellBird**, but must not block **inbound reading** or an explicit operator-initiated update. A late positive reply is not a "second request" — it is the recipient starting the conversation.
+Post-send "never-mail" is a **liftable exact-email `ledger_send_hold`**, not permanent `ledger_never_mail`. It must block **automatic and human-triggered outbound from SellBird** while in force, but must not block **inbound reading** or an explicit operator-initiated update. A late positive reply lifts the hold and records exact-email consent; it is not a "second request" — it is the recipient starting the conversation. Permanent `ledger_never_mail` from a negative reply, opt-out or unsubscribe is never overridden by a later positive reply.
 
-- The handler keeps polling the inbox for the address even when the send record is `never-mail`.
+- The handler keeps polling the inbox for the address even when the send record is held (`ledger_send_hold`) or permanently never-mail.
 - If a human (or operator) later wants to send a specific reply, the UI must offer **"Send one-off reply to their inbound message"**, record the fact that the recipient initiated this contact, and attach their latest reply as evidence.
 - That explicit one-off reply must bypass the one-shot request block (but never a hard opt-out, legal hold, or "stop emailing me" phrase).
 - The *sender company's* record must show: `request_sent_at`, `inbound_reply_at`, `consent_scope`, `evidence_message_id`.
-- The transition `never_mail → consented` is permanent history, not a deletion of the original one-shot. A later no/stop moves to `declined` and is permanent.
+- The transition `ledger_send_hold → exact-email consent` is permanent history, not a deletion of the original one-shot. A later no/stop records permanent `ledger_never_mail`/declined, which a later positive reply cannot override.
 
 ### What counts as a late positive reply
 
@@ -41,11 +41,11 @@ But SellBird must still **receive and record any later inbound message**. A reci
 
 ### No silence timer needed
 
-Sending **any** mail in POPIA mode immediately sets `never_mail`; there is no deadline to wait for. The state never auto-advances to `consented`. The handler keeps listening; only a genuine positive reply advances it.
+Sending **any** mail in POPIA mode immediately sets a liftable exact-email `ledger_send_hold`; there is no deadline to wait for. The state never auto-advances to `consented`. The handler keeps listening; only a genuine positive reply lifts the hold and records consent. Permanent `ledger_never_mail` is separate and is never lifted.
 
 ### OOO / auto-reply nuance
 
-An out-of-office suggests the mailbox is active but the person may not have seen the message. It is still **not consent** and the record stays `never_mail`; no automatic send. A later positive reply can still move `never_mail → consented`.
+An out-of-office suggests the mailbox is active but the person may not have seen the message. It is still **not consent** and the record stays held; no automatic send. A later positive reply can still lift the hold and record consent.
 
 ### Summary
 

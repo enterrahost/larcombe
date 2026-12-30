@@ -1191,6 +1191,28 @@ class TenantScopedRepository:
                 created.append(row_id)
         return created
 
+    def record_opt_out_by_keys(
+        self,
+        *,
+        email_hash: str,
+        recipient_key: str,
+        evidence_ref: str | None = None,
+        message_id: UUID | str | None = None,
+    ) -> list[UUID]:
+        """Append permanent opt-out rows from opaque key material (no plaintext email)."""
+        created = []
+        rows = [("email", f"e:{email_hash}")]
+        if recipient_key and not recipient_key.startswith("e:"):
+            rows.append(("company", recipient_key))
+        for scope, key in rows:
+            row_id = self.add_never_mail(
+                recipient_scope=scope, recipient_key=key, reason="opt_out",
+                channel="email", evidence_ref=evidence_ref, message_id=message_id,
+            )
+            if row_id is not None:
+                created.append(row_id)
+        return created
+
     def add_consent(
         self,
         *,

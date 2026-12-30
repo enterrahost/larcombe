@@ -310,12 +310,17 @@ class ModuleMetadata:
     strictness: int
     sticky_mark: str | None
     contract_version: str = CONTRACT_VERSION
+    unsubscribe_link: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    unsubscribe_wording: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "jurisdictions", tuple(self.jurisdictions))
         object.__setattr__(self, "requires", frozenset(self.requires))
         object.__setattr__(self, "sources", tuple(self.sources))
         object.__setattr__(self, "policy_schema", _freeze(self.policy_schema))
+        object.__setattr__(self, "unsubscribe_link", _freeze(self.unsubscribe_link))
 
     def as_dict(self) -> dict[str, Any]:
         """Return the JSON/CLI/UI-friendly module metadata shape."""
@@ -329,6 +334,8 @@ class ModuleMetadata:
             "strictness": self.strictness,
             "sticky_mark": self.sticky_mark,
             "contract_version": self.contract_version,
+            "unsubscribe_link": _thaw(self.unsubscribe_link),
+            "unsubscribe_wording": self.unsubscribe_wording,
         }
 
 

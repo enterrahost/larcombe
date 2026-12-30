@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% set v_subject = values.subject if values is defined and values.subject is defined and values.subject is not none else '' %}
+{% set v_body = values.body if values is defined and values.body is defined and values.body is not none else '' %}
+{% block title %}Edit follow-up · Follow-ups · Larcombe{% endblock %}
+{% block page_id %}follow-up-edit{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('follow_ups_index') }}">Follow-ups</a></p>
+    <h1 data-lc-component="heading" data-lc-level="1">Edit follow-up draft</h1>
+    <p data-lc-component="muted">{{ message.email or '—' }} · {{ message.campaign_name or 'Follow-up' }} · <span data-lc-component="badge">{{ message.state|replace('_', ' ')|capitalize }}</span></p>
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% if message.placeholder or message.follow_up_template_source == 'placeholder' %}
+  <p data-lc-component="alert" data-lc-variant="warning">This draft uses the default placeholder template. Review and edit it before approval.</p>
+  {% endif %}
+  {% if errors is defined and errors %}
+  <div data-lc-component="alert" data-lc-variant="error" role="alert">
+    <p>Some fields need attention. Check the template and try again.</p>
+    {% for error in errors %}<p><code data-lc-component="code">{{ error }}</code></p>{% endfor %}
+  </div>
+  {% endif %}
+  {% if not can_manage|default(false) %}
+  <p data-lc-component="alert" data-lc-variant="info">You have read-only access to follow-up drafts.</p>
+  {% endif %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Template</h2>
+    {% if can_manage|default(false) %}
+    <form method="post" action="{{ request.url_for('follow_up_update', message_id=message.id) }}" data-lc-form="follow-up-edit" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+      <div data-lc-component="field">
+        <label for="follow-up-subject">Subject</label>
+        <input id="follow-up-subject" name="subject" type="text" maxlength="200" value="{{ v_subject }}" required>
+      </div>
+      <div data-lc-component="field">
+        <label for="follow-up-body">Body</label>
+        <textarea id="follow-up-body" name="body" rows="14" maxlength="10000" required>{{ v_body }}</textarea>
+        <p data-lc-component="hint">Plain text only; HTML is not interpreted. The opt-out line, postal address and legal name are appended automatically from the policy and sender identity. Do not paste an unsubscribe URL yourself; use the variable below.</p>
+      </div>
+      <div data-lc-component="alert" data-lc-variant="info" data-lc-merge-help>
+        <p><strong>Allowed template variables</strong></p>
+        <ul data-lc-component="merge-help">
+          <li><code data-lc-component="code">{{ '{{first_name}}' }}</code> — contact first name; falls back to “there”.</li>
+          <li><code data-lc-component="code">{{ '{{company}}' }}</code> — contact company; falls back to “your company”.</li>
+          <li><code data-lc-component="code">{{ '{{sender_name}}' }}</code> — sender name from the policy or workspace.</li>
+          <li><code data-lc-component="code">{{ '{{legal_name}}' }}</code> — legal name from the policy or workspace.</li>
+          <li><code data-lc-component="code">{{ '{{unsubscribe_url}}' }}</code> — this recipient's personal unsubscribe link. <strong>Body only</strong>; not allowed in the subject.</li>
+        </ul>
+        <p data-lc-component="hint">Only these variables are allowed. Any other <code data-lc-component="code">{{ '{{' }}…{{ '}}' }}</code> variable, a malformed brace or a stray <code data-lc-component="code">{{ '}}' }}</code> is rejected. Saving re-renders the draft and re-runs the guard; it never approves or sends anything.</p>
+      </div>
+      <div data-lc-component="form-actions">
+        <button type="submit" data-lc-component="button" data-lc-variant="primary">Save draft</button>
+        <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('follow_ups_index') }}">Cancel</a>
+      </div>
+    </form>
+    {% else %}
+    <div data-lc-component="field">
+      <span data-lc-component="label">Subject</span>
+      <p data-lc-component="message-subject">{{ v_subject }}</p>
+    </div>
+    <div data-lc-component="field">
+      <span data-lc-component="label">Body template</span>
+      <pre data-lc-component="letter">{{ v_body }}</pre>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if preview is defined and preview %}
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-preview="follow-up">
+    <div data-lc-component="section-header">
+      <h2>Rendered preview</h2>
+      <span data-lc-component="badge">Preview</span>
+    </div>
+    <p data-lc-component="hint">Rendered with the contact, sender identity and footer. The unsubscribe link is this recipient's personal link.</p>
+    <div data-lc-component="field">
+      <span data-lc-component="label">Subject</span>
+      <p data-lc-component="message-subject">{{ preview.subject }}</p>
+    </div>
+    <div data-lc-component="field">
+      <span data-lc-component="label">Complete letter body</span>
+      <pre data-lc-component="letter">{{ preview.body }}</pre>
+    </div>
+  </section>
+  {% endif %}
+
+  <div data-lc-component="form-actions">
+    <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('follow_ups_index') }}">Back to follow-ups</a>
+    <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('message_detail', message_id=message.id) }}">Message details</a>
+  </div>
+</div>
+{% endblock %}

@@ -1,9 +1,11 @@
-"""Read-only diagnostics for ``larcombe-sender doctor`` (ADR 0007 section 8.3).
+"""Read-only diagnostics for ``larcombe-sender doctor`` (ADR 0007 §8.3, ADR 0008 §9.5).
 
 Checks config and permissions, secret environment variable *names*, state
-directory safety, control-plane ``whoami`` (token auth and allowlist status),
-and read-only SMTP probes (connect/EHLO/STARTTLS/login/NOOP/QUIT). It never
-issues MAIL/RCPT/DATA and never prints a secret value.
+directory safety, control-plane ``whoami`` (token auth, allowlist status and
+the ``replies:write`` scope when IMAP is enabled), read-only SMTP probes
+(connect/EHLO/STARTTLS/login/NOOP/QUIT) and read-only IMAP probes
+(connect/login/readonly SELECT/NOOP/LOGOUT). It never issues MAIL/RCPT/DATA,
+never FETCH/STORE/SEARCHes IMAP and never prints a secret value.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import httpx
 from .client import ControlPlaneClient
 from .config import SenderAppConfig, load_config
 from .errors import ConfigError
+from .imap_connection import ImapFactory, check_imap
 from .journal import state_dir_is_secure
 from .redaction import sanitize_error
 from .smtp_transport import SmtpFactory, check_smtp
@@ -131,7 +134,22 @@ def _check_whoami(
                 )
             if data.get("allowlist_count") is not None:
                 parts.append(f"allowlist_count={data.get('allowlist_count')}")
-            return [Check("control_plane", True, "; ".join(parts))]
+            checks = [Check("control_plane", True, "; ".join(parts))]
+            if config.imap.enabled:
+                if isinstance(scopes, list) and "replies:write" in scopes:
+                    checks.append(
+                        Check("control_plane.replies_scope", True, "replies:write present")
+                    )
+                else:
+                    checks.append(
+                        Check(
+                            "control_plane.replies_scope",
+                            False,
+                            "worker token lacks replies:write scope; create or rotate a "
+                            "worker token with replies:write for IMAP reply reporting",
+                        )
+                    )
+            return checks
         if allowed is False:
             return [
                 Check(
@@ -161,14 +179,26 @@ def _check_whoami(
     ]
 
 
-def _check_imap(config: SenderAppConfig, env: Env) -> Check:
-    # Config validation already forces enabled=false at G5.
-    if config.imap.enabled:
-        return Check("imap", False, "enabled=true is not supported at G5")
-    if config.imap.password_env and config.imap.password_env not in env:
-        # Informational only: IMAP is inactive and not connected at G5.
-        return Check("imap", True, "inactive at G5 (not connected; IMAP password env not set)")
-    return Check("imap", True, "inactive at G5 (enabled=false; not connected)")
+def _check_imap(
+    config: SenderAppConfig,
+    env: Env,
+    *,
+    imap_factory: ImapFactory | None,
+) -> list[Check]:
+    if not config.imap.enabled:
+        return [Check("imap", True, "inactive (enabled=false; not connected)")]
+    env_name = config.imap.password_env or ""
+    password = env.get(env_name, "")
+    if not password:
+        return [
+            Check(
+                "imap.connect",
+                False,
+                f"skipped: IMAP password environment variable {env_name} is not set",
+            )
+        ]
+    steps = check_imap(config.imap, password=password, imap_factory=imap_factory)
+    return [Check(step.name, step.ok, step.detail) for step in steps]
 
 
 def _check_smtp(
@@ -199,11 +229,13 @@ def run_doctor(
     env: Env | None = None,
     http_transport: httpx.BaseTransport | None = None,
     smtp_factory: SmtpFactory | None = None,
+    imap_factory: ImapFactory | None = None,
 ) -> DoctorReport:
-    """Run every doctor check and return a redacted report (no network by default?).
+    """Run every doctor check and return a redacted report.
 
-    ``http_transport``/``smtp_factory`` exist so tests can exercise the checks
-    without any network access. The CLI passes none and uses real transports.
+    ``http_transport``/``smtp_factory``/``imap_factory`` exist so tests can
+    exercise the checks without any network access. The CLI passes none and
+    uses real transports.
     """
     environment: Env = env if env is not None else os.environ
     report = DoctorReport()
@@ -223,7 +255,7 @@ def run_doctor(
     ok, detail = state_dir_is_secure(config.worker.state_dir)
     report.checks.append(Check("state_dir", ok, detail))
     report.checks.extend(_check_env(config, environment))
-    report.checks.append(_check_imap(config, environment))
+    report.checks.extend(_check_imap(config, environment, imap_factory=imap_factory))
     report.checks.extend(_check_whoami(config, environment, http_transport=http_transport))
     report.checks.extend(_check_smtp(config, environment, smtp_factory=smtp_factory))
     return report

@@ -22,6 +22,7 @@ from .sources import SOURCES
 
 _ALLOWED_KINDS = frozenset({"sequence", "follow_up", "reply"})
 _DECEPTIVE_PREFIX_RE = re.compile(r"^\s*(?:re|fwd|fw)\s*:", re.IGNORECASE)
+_UNSUBSCRIBE_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
 
 _REASON_EXPLANATIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "sequence_allowed": (
@@ -66,6 +67,27 @@ _REASON_EXPLANATIONS: dict[str, tuple[str, tuple[str, ...]]] = {
         "An active compliance hold applies to this recipient; no send is allowed.",
         ("US-CANSPAM-STATUTE", "US-FTC-GUIDE"),
     ),
+    "missing_unsubscribe_url": (
+        "A CAN-SPAM message must include a working unsubscribe link; no unsubscribe "
+        "URL was present in the rendered message.",
+        ("US-CANSPAM-STATUTE", "US-CANSPAM-RULE", "US-FTC-GUIDE"),
+    ),
+    "unsubscribe_recorded": (
+        "The recipient used the unsubscribe mechanism; permanent never-mail has been "
+        "recorded for this sender and address or company. Consent or a later positive "
+        "reply cannot override it.",
+        ("US-CANSPAM-STATUTE", "US-CANSPAM-RULE", "US-FTC-GUIDE"),
+    ),
+    "opt_out_recorded": (
+        "The recipient explicitly asked to stop receiving emails; permanent never-mail "
+        "has been recorded. Consent or a later positive reply cannot override it.",
+        ("US-CANSPAM-STATUTE", "US-CANSPAM-RULE", "US-FTC-GUIDE"),
+    ),
+    "negative_reply_recorded": (
+        "The recipient declined or said they were not interested; permanent never-mail "
+        "has been recorded. A later positive reply cannot override it.",
+        ("US-CANSPAM-STATUTE", "US-CANSPAM-RULE", "US-FTC-GUIDE"),
+    ),
 }
 
 
@@ -99,6 +121,8 @@ class CanSpamModule:
     strictness = 10
     sticky_mark = None
     contract_version = "1"
+    unsubscribe_link = MODULE_METADATA["unsubscribe_link"]
+    unsubscribe_wording = MODULE_METADATA["unsubscribe_wording"]
     REASON_CODES = frozenset(_REASON_EXPLANATIONS)
 
     def assess(self, ctx: SendContext) -> Decision:
@@ -130,6 +154,14 @@ class CanSpamModule:
         opt_line = _norm(_get(config, "opt_out_line"))
         postal = _norm(_get(config, "postal_address"))
         reasons: list[str] = []
+        supplied_modes = getattr(self, "unsubscribe_link", None)
+        mode = (
+            supplied_modes.get(kind, "forbidden")
+            if isinstance(supplied_modes, Mapping)
+            else "forbidden"
+        )
+        if mode == "required" and not _UNSUBSCRIBE_URL_RE.search(body):
+            reasons.append("missing_unsubscribe_url")
         if not opt_line or opt_line not in body:
             reasons.append("missing_opt_out_line")
         if not postal or postal not in body:

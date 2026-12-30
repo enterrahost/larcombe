@@ -24,9 +24,12 @@ from larcombe_core.g5.templates import (
     MAX_BODY,
     MAX_SUBJECT,
     TemplateError,
+    link_mode_for,
     render_message,
-    validate_template,
+    template_needs_unsubscribe_url,
+    validate_template_for_module,
 )
+from larcombe_core.g6.dns_settings import dns_hold_for_tenant
 
 
 class G5Error(Exception):
@@ -104,13 +107,13 @@ def validate_campaign_input(
 ) -> tuple[str, List, CompliancePolicy, str, dict]:
     clean_name = _validated_name(name)
     list_row, policy, metadata = _validate_binding(repo, list_id=list_id, loader=loader)
+    kind = campaign_kind(metadata)
     try:
-        subject, body = validate_template(template)
+        subject, body = validate_template_for_module(template, metadata, kind)
     except TemplateError as exc:
         code = exc.code
         fields = ["subject"] if code == "template_limit_exceeded" else ["subject", "body"]
         raise G5Error(422, code, fields=fields) from None
-    kind = campaign_kind(metadata)
     return clean_name, list_row, policy, kind, {"subject": subject, "body": body}
 
 
@@ -197,6 +200,7 @@ def update_campaign(
 def activate_campaign(
     repo, cipher, *, tenant: Tenant, campaign: Campaign, now: datetime,
     actor_id: str | None, loader=None, ip=None, user_agent=None,
+    public_base_url: str | None = None, settings=None,
 ) -> dict[str, int]:
     # Serialize activation on the campaign row and re-read its fresh status so
     # two concurrent activations cannot both materialize messages.
@@ -209,6 +213,8 @@ def activate_campaign(
     if locked is None:
         raise G5Error(404, "not_found")
     campaign = locked
+    if campaign.origin == "follow_up":
+        raise G5Error(409, "invalid_state")
     if campaign.status != "draft":
         raise G5Error(409, "invalid_state")
     list_row, policy, metadata = _validate_binding(
@@ -219,7 +225,9 @@ def activate_campaign(
     if campaign_kind(metadata) != campaign.message_kind:
         raise G5Error(422, "message_kind_mismatch")
     try:
-        validate_template(campaign.template_json)
+        validate_template_for_module(
+            campaign.template_json, metadata, campaign.message_kind
+        )
     except TemplateError as exc:
         raise G5Error(422, exc.code) from None
     contacts = repo.session.scalars(
@@ -251,12 +259,25 @@ def activate_campaign(
     for contact in contacts:
         if contact.id in existing:
             continue
+        message_id = uuid.uuid4()
+        url = None
+        if template_needs_unsubscribe_url(
+            campaign.template_json, metadata, campaign.message_kind
+        ):
+            from larcombe_core.g6.unsubscribe import issue_unsubscribe_token
+
+            url = issue_unsubscribe_token(
+                repo, cipher, policy=policy, contact=contact, message_id=message_id,
+                metadata=metadata, message_kind=campaign.message_kind, now=now,
+                settings=settings, base_url=public_base_url or "https://localhost",
+            )
         rendered = render_message(
-            campaign.template_json, tenant=tenant, policy=policy, contact=contact, cipher=cipher
+            campaign.template_json, tenant=tenant, policy=policy, contact=contact,
+            cipher=cipher, metadata=metadata, message_kind=campaign.message_kind,
+            unsubscribe_url=url,
         )
         subject_txt = rendered.subject
         body_txt = rendered.letter_body
-        message_id = uuid.uuid4()
         state = "draft" if rendered.within_bounds else "held"
         error = None if rendered.within_bounds else "render_limit_exceeded"
         message = Message(
@@ -272,6 +293,8 @@ def activate_campaign(
             key_id=cipher.key_id, key_version=cipher.key_version,
             sending_domain=sending_domain, scheduled_at=now,
             attempt_count=0, approved_by=None, approved_at=None, error=error,
+            origin="campaign",
+            unsubscribe_link_rendered=rendered.unsubscribe_link_rendered,
         )
         repo.add(message)
         created += 1
@@ -442,6 +465,52 @@ def approve_message(
         )
         repo.session.commit()
         return result
+    loaded = None
+    if policy is not None:
+        loaded = loader_module.get_loaded_module(
+            policy.module_id, version=policy.module_version
+        )
+    if (
+        loaded is not None
+        and link_mode_for(loaded.metadata, message.message_kind)[0] == "required"
+        and message.unsubscribe_link_rendered is False
+    ):
+        _set_hold(
+            repo, message, "missing_unsubscribe_url", now, actor_id=actor_id,
+            ip=ip, user_agent=user_agent,
+        )
+        result = ApprovalResult(
+            str(mid), False, "refused", "held", "missing_unsubscribe_url",
+            module_id=module_id, module_version=module_version,
+            campaign_id=str(campaign.id),
+        )
+        _refusal_audit(
+            repo, message, outcome=result, code="held",
+            module_id=module_id, module_version=module_version,
+            actor_id=actor_id, ip=ip, user_agent=user_agent,
+        )
+        repo.session.commit()
+        return result
+    dns_tenant = repo.session.get(Tenant, repo.tenant_id)
+    if dns_tenant is not None and dns_tenant.status == "active":
+        dns_code = dns_hold_for_tenant(repo, dns_tenant)
+        if dns_code is not None:
+            _set_hold(
+                repo, message, dns_code, now, actor_id=actor_id,
+                ip=ip, user_agent=user_agent,
+            )
+            result = ApprovalResult(
+                str(mid), False, "refused", "held", dns_code,
+                module_id=module_id, module_version=module_version,
+                campaign_id=str(campaign.id),
+            )
+            _refusal_audit(
+                repo, message, outcome=result, code="held",
+                module_id=module_id, module_version=module_version,
+                actor_id=actor_id, ip=ip, user_agent=user_agent,
+            )
+            repo.session.commit()
+            return result
     if message.state in ("held", "pending_review"):
         # Explicit operator retry: re-evaluate from draft so a G4 hold can clear.
         repo.update(Message, message.id, state="draft", updated_at=now)

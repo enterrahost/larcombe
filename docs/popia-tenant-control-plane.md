@@ -41,11 +41,11 @@ An append-only audit log records **every user action and every automated decisio
 
 ## 5. Unsubscribe and never-mail behaviour
 
-- An unsubscribe/opt-out from **any** email sets a permanent never-mail flag for the tenant/sending domain and the address/domain mapping. It blocks all campaigns and channels it applies to, including future re-imports.
+- An unsubscribe/opt-out from **any** email sets a permanent `ledger_never_mail` flag for the tenant/sending domain and the address/company mapping. It blocks all campaigns and channels it applies to, including future re-imports, and a later positive reply never overrides it.
 - The handler recognises opt-out intent (reply text), but the **send gate** is what enforces the flag at dispatch time.
-- On POPIA lists, **any sent mail itself sets `never_mail` until a positive reply**; a positive reply moves the record to `consented` and unlocks follow-up within scope. A later opt-out returns it to permanent `never_mail`/declined.
+- On POPIA lists, **any sent mail itself sets a liftable exact-email `ledger_send_hold`** (post-send "never-mail" in the product wording) until a genuine positive reply; it is distinct from permanent `ledger_never_mail`. A late positive reply lifts the hold, records exact-email consent, and allows an operator-approved follow-up within scope. A later opt-out or negative reply records permanent `ledger_never_mail`/declined, which is never overridden.
 - Late inbound replies (weeks/months later) still update the state if they are positive; the worker keeps polling the inbox. Never-mail blocks outbound, not inbound reading.
-- A "no reply" never needs a timer under the rule "sent = never-mail until positive reply" — the immediate state already blocks everything.
+- A "no reply" never needs a timer under the rule "sent = liftable hold until positive reply" — the immediate state already blocks automatic sends.
 
 ## 6. How abuse is detected and handled
 

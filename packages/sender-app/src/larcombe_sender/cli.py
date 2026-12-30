@@ -69,6 +69,11 @@ def _build_loop(
         smtp_password = resolve_env_secret(
             config.provider.password_env or "", environment, purpose="SMTP password"
         )
+    imap_password: str | None = None
+    if config.imap.enabled:
+        imap_password = resolve_env_secret(
+            config.imap.password_env or "", environment, purpose="IMAP password"
+        )
     client = ControlPlaneClient(
         config.control_plane.url,
         token,
@@ -80,6 +85,7 @@ def _build_loop(
         token=token,
         client=client,
         smtp_password=smtp_password,
+        imap_password=imap_password,
     )
     return loop, client
 

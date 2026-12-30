@@ -1,11 +1,11 @@
-"""Single-threaded Sender App loop: replay journal, lease, send, report.
+"""Single-threaded Sender App loop: replay journal, replies, lease, send, report.
 
-Nothing here retries an SMTP send. Delivery reports are retried with the same
-idempotency key until the control plane accepts them or tells us to stop
-(409/404/4xx); a pending report blocks new fetches so a lease cannot be lost
-while its outcome is still local. ``next_available_at`` is honoured *after*
-sending, before the next fetch: the lease returned by the control plane is
-already due and must be sent before its 120 s lease can expire.
+Cycle order (ADR 0008 §9.3): replay delivery reports, retry a pending reply
+report, poll IMAP when due, then fetch/send/report one outbox message. A
+pending transient reply report blocks new outbox leases. IMAP connection or
+login failures back off without stopping SMTP delivery. Nothing here retries
+an SMTP send; delivery reports are retried with the same idempotency key, and
+``next_available_at`` is honoured *after* sending, before the next fetch.
 """
 
 from __future__ import annotations
@@ -15,14 +15,16 @@ import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
 
 from .client import ControlPlaneClient
 from .config import SenderAppConfig
-from .errors import ProtocolError
+from .errors import ConfigError, ProtocolError
+from .imap_connection import ImapFactory
+from .imap_poller import ImapPoller, PendingReply, PollResult
 from .journal import Journal, JournalEntry
 from .message import OutboxMessage, build_message, parse_outbox_message
 from .redaction import sanitize_error
@@ -80,6 +82,8 @@ class SenderLoop:
         client: ControlPlaneClient,
         smtp_password: str | None = None,
         smtp_factory: SmtpFactory | None = None,
+        imap_password: str | None = None,
+        imap_factory: ImapFactory | None = None,
         journal: Journal | None = None,
         now: Clock = utc_now,
         sleep: Sleeper = time.sleep,
@@ -93,8 +97,23 @@ class SenderLoop:
         self._now = now
         self._sleep = sleep
         self._rng = rng or random.Random()
-        self._secrets = tuple(value for value in (token, smtp_password) if value)
+        self._secrets = tuple(value for value in (token, smtp_password, imap_password) if value)
         self._failures = 0
+        self._imap_poller: ImapPoller | None = None
+        self._pending_reply: PendingReply | None = None
+        self._next_imap_poll_at: datetime | None = None
+        self._imap_failures = 0
+        self._reply_failures = 0
+        if config.imap.enabled:
+            if not imap_password:
+                raise ConfigError("IMAP is enabled but no IMAP password was supplied")
+            self._imap_poller = ImapPoller(
+                config,
+                client=client,
+                password=imap_password,
+                imap_factory=imap_factory,
+                now=now,
+            )
 
     # -- public entry points -------------------------------------------------
 
@@ -127,6 +146,15 @@ class SenderLoop:
                 delay = self.config.worker.poll_seconds
             if delay < 0:
                 delay = 0.0
+            if (
+                result.exit_code == 0
+                and self._imap_poller is not None
+                and self._next_imap_poll_at is not None
+            ):
+                wait = (self._next_imap_poll_at - self._now()).total_seconds()
+                if wait < 0:
+                    wait = 0.0
+                delay = min(delay, wait)
             logger.debug("sender: cycle action=%s sleep=%.1fs", result.action, delay)
             self._sleep(delay)
 
@@ -137,6 +165,13 @@ class SenderLoop:
         replay_block = self._replay_pending()
         if replay_block is not None:
             return replay_block
+
+        reply_block = self._retry_pending_reply()
+        if reply_block is not None:
+            return reply_block
+        imap_block = self._maybe_poll_imap()
+        if imap_block is not None:
+            return imap_block
 
         try:
             response = self.client.get_next()
@@ -349,6 +384,79 @@ class SenderLoop:
                 type(exc).__name__,
             )
         return ReportOutcome("attention")
+
+    # -- IMAP reply polling --------------------------------------------------
+
+    def _imap_error_backoff(self, retry_after: float | None) -> float:
+        delay = compute_backoff(
+            self._imap_failures,
+            base=1.0,
+            cap=self.config.imap.max_backoff_seconds,
+            rng=self._rng,
+        )
+        if retry_after is not None:
+            delay = max(delay, retry_after)
+        self._imap_failures += 1
+        return delay
+
+    def _reply_backoff(self, retry_after: float | None) -> float:
+        delay = compute_backoff(
+            self._reply_failures,
+            base=1.0,
+            cap=self.config.imap.max_backoff_seconds,
+            rng=self._rng,
+        )
+        if retry_after is not None:
+            delay = max(delay, retry_after)
+        self._reply_failures += 1
+        return delay
+
+    def _retry_pending_reply(self) -> CycleResult | None:
+        """Retry an un-reported reply; it blocks new outbox leases until accepted."""
+        pending = self._pending_reply
+        if pending is None or self._imap_poller is None:
+            return None
+        result = self._imap_poller.retry_pending(pending)
+        if result.kind == "done":
+            self._pending_reply = None
+            self._reply_failures = 0
+            self._next_imap_poll_at = self._now()
+            return None
+        if result.kind == "auth":
+            delay = self._reply_backoff(None)
+            return CycleResult(3, "reply_auth", delay)
+        delay = self._reply_backoff(result.retry_after)
+        return CycleResult(1, "reply_pending", delay)
+
+    def _maybe_poll_imap(self) -> CycleResult | None:
+        """Poll IMAP when due. IMAP errors back off but never block outbox work."""
+        if self._imap_poller is None:
+            return None
+        now = self._now()
+        if self._next_imap_poll_at is not None and now < self._next_imap_poll_at:
+            return None
+        result: PollResult = self._imap_poller.poll_once()
+        if result.kind in ("disabled", "baseline", "empty", "done"):
+            self._imap_failures = 0
+            self._next_imap_poll_at = now + timedelta(seconds=self.config.imap.poll_seconds)
+            return None
+        if result.kind == "error":
+            logger.warning(
+                "imap: poll failed (%s); continuing with outbox", result.error_code or "error"
+            )
+            delay = self._imap_error_backoff(None)
+            self._next_imap_poll_at = now + timedelta(seconds=delay)
+            return None
+        if result.kind == "auth":
+            self._pending_reply = result.pending
+            self._next_imap_poll_at = None
+            delay = self._reply_backoff(None)
+            return CycleResult(3, "reply_auth", delay)
+        # A transient reply report is kept in memory and blocks outbox leases.
+        self._pending_reply = result.pending
+        self._next_imap_poll_at = None
+        delay = self._reply_backoff(result.retry_after)
+        return CycleResult(1, "reply_pending", delay)
 
     def _post_send_wait(self, outbox: OutboxMessage) -> float:
         """Sleep at least poll_seconds and until ``next_available_at`` if future."""

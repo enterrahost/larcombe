@@ -44,6 +44,7 @@ from larcombe_core.auth.security import (
     tokens_match,
 )
 from larcombe_core.auth.utils import mask_email
+from larcombe_core.compliance import loader as g5_loader
 from larcombe_core.compliance import modules as compliance_modules
 from larcombe_core.compliance.engine import ComplianceEngine
 from larcombe_core.config import Settings
@@ -58,6 +59,8 @@ from larcombe_core.db.models import (
     ListMembership,
     Membership,
     Message,
+    ReplyEvent,
+    Setting,
     Tenant,
     User,
 )
@@ -73,6 +76,7 @@ from larcombe_core.db.models_auth import (
 from larcombe_core.db.models_g5 import WorkerIpAllowlist, WorkerToken
 from larcombe_core.db.repository import tenant_repository
 from larcombe_core.db.runtime_role import assert_runtime_role
+from larcombe_core.db.tenant import bind_tenant
 from larcombe_core.g5 import campaigns as g5_campaigns
 from larcombe_core.g5 import templates as g5_templates
 from larcombe_core.g5.campaigns import G5Error
@@ -253,7 +257,10 @@ def _safe_next_url(value: str | None) -> str | None:
     """Accept only a same-origin absolute path; reject //, backslashes and schemes."""
     if not value or not value.startswith("/") or value.startswith("//"):
         return None
-    if "\\" in value or "\r" in value or "\n" in value or "://" in value:
+    if (
+        "\\" in value or "://" in value
+        or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+    ):
         return None
     parsed = urlsplit(value)
     if parsed.scheme or parsed.netloc:
@@ -478,7 +485,7 @@ def _csrf_value(request: Request, auth: AuthContext | None, cfg: RuntimeConfig) 
 
 def _render(
     request: Request,
-    template: str,
+    template_name: str,
     *,
     auth: AuthContext | None,
     status_code: int = 200,
@@ -502,7 +509,7 @@ def _render(
     }
     context.update(extra)
     response = request.app.state.templates.TemplateResponse(
-        request, template, context, status_code=status_code
+        request, template_name, context, status_code=status_code
     )
     response.headers["Cache-Control"] = "no-store"
     if set_csrf and request.cookies.get(CSRF_COOKIE) != token:
@@ -1014,8 +1021,9 @@ class PortalMiddleware(BaseHTTPMiddleware):
                     httponly=True,
                     samesite="lax",
                 )
-        for name, value in SECURITY_HEADERS.items():
-            response.headers[name] = value
+        if not path.startswith("/u/"):
+            for name, value in SECURITY_HEADERS.items():
+                response.headers[name] = value
         return response
 
 
@@ -3987,6 +3995,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "created", "updated", "activated", "paused", "resumed", "archived",
             "approved", "token_created", "token_rotated", "token_revoked",
             "allowlist_added", "allowlist_removed", "pacing_updated",
+            "dns_updated", "unsubscribe_updated", "follow_up_updated",
+            "follow_up_held", "follow_up_created", "follow_up_skipped",
+            "follow_up_reset", "template_reset",
+            "follow_up_template_updated", "follow_up_template_reset",
         }
     )
 
@@ -4378,10 +4390,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             preview_error = None
             if policy is not None and tenant is not None:
                 try:
+                    loaded = g5_loader.get_loaded_module(
+                        policy.module_id, version=policy.module_version
+                    )
+                    if loaded is None:
+                        raise g5_templates.TemplateError("module_unavailable")
                     for contact in chosen:
+                        url = None
+                        if g5_templates.template_needs_unsubscribe_url(
+                            campaign.template_json, loaded.metadata, campaign.message_kind
+                        ):
+                            url = "https://preview.invalid/u/preview"
                         rendered = g5_templates.render_message(
                             campaign.template_json, tenant=tenant, policy=policy,
-                            contact=contact, cipher=cipher,
+                            contact=contact, cipher=cipher, metadata=loaded.metadata,
+                            message_kind=campaign.message_kind, unsubscribe_url=url,
+                            preview=True,
                         )
                         email, _display = _g5_contact_info(repo, cipher, contact.id)
                         previews.append(
@@ -4422,10 +4446,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     raise AuthError(409, code, message="Only draft campaigns can be activated.")
                 tenant = db.get(Tenant, auth.tenant_id)
                 try:
+                    cfg = request.app.state.cfg
                     counts = g5_campaigns.activate_campaign(
                         repo, cipher, tenant=tenant, campaign=campaign, now=clock.now(),
                         actor_id=str(auth.user_id), loader=compliance_modules,
                         ip=_request_ip(request), user_agent=_user_agent(request),
+                        public_base_url=f"{cfg.origin}{cfg.root_path}",
+                        settings=request.app.state.settings,
                     )
                 except G5Error as exc:
                     raise AuthError(exc.status_code, exc.code) from None
@@ -4635,6 +4662,66 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     .order_by(DeliveryEvent.created_at.asc(), DeliveryEvent.id.asc()).limit(50)
                 ).all()
             ]
+            reply_rows = db.scalars(
+                repo.select(ReplyEvent, ReplyEvent.message_id == message.id)
+                .order_by(ReplyEvent.received_at.desc(), ReplyEvent.id.desc()).limit(50)
+            ).all()
+            reply_events = []
+            for reply_row in reply_rows:
+                r_email = ""
+                r_subject = ""
+                if reply_row.from_email_enc is not None:
+                    try:
+                        r_email = cipher.decrypt(
+                            reply_row.from_email_enc, tenant_id=auth.tenant_id,
+                            table="reply_events", column="from_email_enc",
+                            row_id=reply_row.id,
+                        )
+                    except Exception:
+                        r_email = ""
+                if reply_row.subject_enc is not None:
+                    try:
+                        r_subject = cipher.decrypt(
+                            reply_row.subject_enc, tenant_id=auth.tenant_id,
+                            table="reply_events", column="subject_enc",
+                            row_id=reply_row.id,
+                        )
+                    except Exception:
+                        r_subject = ""
+                reply_events.append({
+                    "id": str(reply_row.id), "received_at": reply_row.received_at,
+                    "intent": reply_row.intent, "email": r_email,
+                    "subject": r_subject,
+                    "matched": reply_row.message_id is not None,
+                    "quarantined": reply_row.message_id is None,
+                    "message_state": message.state,
+                    "evidence_ref": reply_row.evidence_ref,
+                })
+            follow_up_source = None
+            if message.origin == "follow_up" and message.follow_up_reply_event_id:
+                src_reply = repo.get(ReplyEvent, message.follow_up_reply_event_id)
+                src_campaign = repo.get(Campaign, campaign.source_campaign_id) if (
+                    campaign is not None and campaign.source_campaign_id
+                ) else None
+                follow_up_source = {
+                    "reply_id": str(message.follow_up_reply_event_id),
+                    "source_campaign_id": (
+                        str(src_campaign.id) if src_campaign is not None else None
+                    ),
+                    "source_campaign_name": (
+                        src_campaign.name if src_campaign is not None else None
+                    ),
+                    "source_message_id": (
+                        str(src_reply.message_id) if src_reply is not None else None
+                    ),
+                    "follow_up_template_source": (
+                        campaign.follow_up_template_source if campaign is not None else None
+                    ),
+                    "placeholder": bool(
+                        campaign is not None
+                        and campaign.follow_up_template_source == "placeholder"
+                    ),
+                }
             data = {
                 "id": str(message.id), "state": message.state,
                 "campaign_id": str(message.campaign_id),
@@ -4659,10 +4746,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
                 "error": message.error,
                 "provider_message_id": message.provider_message_id,
+                "origin": message.origin,
+                "follow_up_template_source": (
+                    campaign.follow_up_template_source if campaign is not None else None
+                ),
+                "follow_up_reply_event_id": (
+                    str(message.follow_up_reply_event_id)
+                    if message.follow_up_reply_event_id else None
+                ),
             }
         return _render(
             request, "messages/detail.html", auth=auth, page_title="Message",
             message=data, decisions=decisions, delivery_events=delivery_events,
+            reply_events=reply_events, follow_up_source=follow_up_source,
             audit_url=None, notice=None, can_manage=_g5_can_manage(role),
         )
 
@@ -5018,5 +5114,785 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _g3_ok({"per_hour": new.per_hour, "daily_cap": new.daily_cap,
                            "timezone": new.timezone})
         return _redirect(request, "/settings/guardrails?notice=pacing_updated")
+
+    # ---------------------------- G6 public unsubscribe ----------------------
+    PUBLIC_CSP = (
+        "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; "
+        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    )
+
+    def _public_response(request: Request, template: str, context: dict, status_code: int):
+        cfg = request.app.state.cfg
+        base = {
+            "request": request, "root_path": cfg.root_path, "page_title": "Unsubscribe",
+            "theme_css_url": None,
+        }
+        base.update(context)
+        response = request.app.state.templates.TemplateResponse(
+            request, template, base, status_code=status_code
+        )
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = PUBLIC_CSP
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
+
+    def _public_invalid(
+        request: Request, *, status_code: int = 404, rate_limited: bool = False,
+        retry_after: int | None = None,
+    ):
+        response = _public_response(
+            request, "public/unsubscribe_invalid.html", {"rate_limited": rate_limited},
+            status_code,
+        )
+        if retry_after is not None:
+            response.headers["Retry-After"] = str(retry_after)
+        return response
+
+    def _public_limited(request: Request, now: datetime) -> tuple[bool, int | None]:
+        from larcombe_core.g6.unsubscribe import public_rate_limit
+
+        cfg = request.app.state.cfg
+        return public_rate_limit(
+            request.app.state.engine,
+            client_ip=getattr(request.state, "client_ip", None),
+            secret=cfg.session_secret, now=now,
+            limit=request.app.state.settings.unsubscribe_rate_limit,
+        )
+
+    def _public_token(request: Request, now: datetime):
+        from larcombe_core.g6.unsubscribe import resolve_unsubscribe_token
+
+        raw = request.path_params.get("token", "")
+        with Session(request.app.state.engine) as session:
+            return resolve_unsubscribe_token(session, raw, now)
+
+    @app.get("/u/{token}", name="unsubscribe_page")
+    def unsubscribe_page(request: Request):
+        from larcombe_core.g6.unsubscribe import unsubscribe_page_context
+
+        now = clock.now()
+        allowed, retry = _public_limited(request, now)
+        if not allowed:
+            return _public_invalid(
+                request, status_code=429, rate_limited=True, retry_after=retry
+            )
+        record = _public_token(request, now)
+        if record is None:
+            return _public_invalid(request)
+        cipher = request.app.state.cipher
+        with Session(request.app.state.engine) as db:
+            bind_tenant(db, record.tenant_id)
+            repo = tenant_repository(db, record.tenant_id, cipher=cipher)
+            token = request.path_params["token"]
+            context = unsubscribe_page_context(repo, record, cipher=cipher)
+            context["post_url"] = f"{request.app.state.cfg.root_path}/u/{token}"
+            context["theme_css_url"] = (
+                f"{request.app.state.cfg.root_path}/u/{token}/theme.css"
+            )
+        return _public_response(request, "public/unsubscribe.html", context, 200)
+
+    @app.post("/u/{token}", name="unsubscribe_submit")
+    async def unsubscribe_submit(request: Request):
+        from larcombe_core.compliance.engine import ComplianceEngine
+        from larcombe_core.g6.unsubscribe import (
+            apply_unsubscribe_opt_out,
+            unsubscribe_page_context,
+        )
+
+        now = clock.now()
+        allowed, retry = _public_limited(request, now)
+        if not allowed:
+            with Session(request.app.state.engine) as gdb:
+                write_audit(
+                    gdb, tenant_id=None, actor_type="anonymous",
+                    action="unsubscribe.rate_limited", target_type="public",
+                    target_id="unsubscribe",
+                    after={"method": "POST", "context": "unsubscribe"},
+                    user_agent=_user_agent(request),
+                )
+                gdb.commit()
+            return _public_invalid(
+                request, status_code=429, rate_limited=True, retry_after=retry
+            )
+        record = _public_token(request, now)
+        if record is None:
+            return _public_invalid(request)
+        cipher = request.app.state.cipher
+        with Session(request.app.state.engine) as db:
+            bind_tenant(db, record.tenant_id)
+            repo = tenant_repository(db, record.tenant_id, cipher=cipher)
+            engine_obj = ComplianceEngine(repo, cipher)
+            context = unsubscribe_page_context(repo, record, cipher=cipher)
+            already = context.get("already_unsubscribed", False)
+            result = apply_unsubscribe_opt_out(
+                engine_obj, tenant_id=record.tenant_id, record=record, now=now,
+                evidence_ref=f"unsubscribe:{record.token_hash[:8]}",
+            )
+            context = unsubscribe_page_context(
+                repo, record, cipher=cipher, unsubscribed=True,
+                already=bool(already or result.get("already_unsubscribed")),
+            )
+            token = request.path_params["token"]
+            context["post_url"] = f"{request.app.state.cfg.root_path}/u/{token}"
+            context["theme_css_url"] = (
+                f"{request.app.state.cfg.root_path}/u/{token}/theme.css"
+            )
+        return _public_response(request, "public/unsubscribe.html", context, 200)
+
+    @app.get("/u/{token}/theme.css", name="unsubscribe_theme_css")
+    def unsubscribe_theme_css(request: Request):
+        from larcombe_core.g6.unsubscribe import get_unsubscribe_branding, theme_css
+
+        now = clock.now()
+        allowed, retry = _public_limited(request, now)
+        if not allowed:
+            response = Response(
+                content=theme_css(None), status_code=429,
+                media_type="text/css",
+                headers={
+                    "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                    "Content-Security-Policy": "default-src 'none'",
+                    "X-Robots-Tag": "noindex, nofollow",
+                },
+            )
+            if retry is not None:
+                response.headers["Retry-After"] = str(retry)
+            return response
+        record = _public_token(request, now)
+        accent = None
+        if record is not None:
+            with Session(request.app.state.engine) as db:
+                bind_tenant(db, record.tenant_id)
+                repo = tenant_repository(db, record.tenant_id, cipher=request.app.state.cipher)
+                accent = get_unsubscribe_branding(repo).get("accent_color")
+        return Response(
+            content=theme_css(accent), media_type="text/css",
+            headers={
+                "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'none'",
+                "X-Robots-Tag": "noindex, nofollow",
+            },
+        )
+
+    # ---------------------------- G6 portal replies --------------------------
+    def _g6_reply_view(repo, cipher, reply) -> dict[str, Any]:
+
+        message = repo.get(Message, reply.message_id) if reply.message_id else None
+        campaign = repo.get(Campaign, message.campaign_id) if message is not None else None
+        email = ""
+        if reply.from_email_enc is not None:
+            try:
+                email = cipher.decrypt(
+                    reply.from_email_enc, tenant_id=repo.tenant_id, table="reply_events",
+                    column="from_email_enc", row_id=reply.id,
+                )
+            except Exception:
+                email = ""
+        subject = ""
+        if reply.subject_enc is not None:
+            try:
+                subject = cipher.decrypt(
+                    reply.subject_enc, tenant_id=repo.tenant_id, table="reply_events",
+                    column="subject_enc", row_id=reply.id,
+                )
+            except Exception:
+                subject = ""
+        classification = dict(reply.classification_json or {})
+        quarantined = message is None
+        return {
+            "id": str(reply.id), "received_at": reply.received_at,
+            "intent": reply.intent, "email": email, "subject": subject,
+            "matched": message is not None, "quarantined": quarantined,
+            "matched_message_id": str(message.id) if message is not None else None,
+            "matched_campaign_id": str(campaign.id) if campaign is not None else None,
+            "matched_campaign_name": campaign.name if campaign is not None else None,
+            "message_state": message.state if message is not None else None,
+            "processed": reply.processed_at is not None,
+            "processed_at": reply.processed_at,
+            "reply_matches_recipient": reply.reply_matches_recipient,
+            "classification": classification,
+            "quarantine_reason": "unmatched" if quarantined else None,
+            "evidence_ref": reply.evidence_ref,
+            "follow_up_message_id": None,
+            "body": "",
+        }
+
+    def _g6_follow_up_message(repo, cipher, message: Message) -> dict[str, Any]:
+        campaign = repo.get(Campaign, message.campaign_id)
+        contact = repo.get(Contact, message.contact_id)
+        email, display = _g5_contact_info(repo, cipher, contact.id) if contact else ("", "")
+        subject = ""
+        if message.subject_enc is not None:
+            try:
+                subject = cipher.decrypt(
+                    message.subject_enc, tenant_id=repo.tenant_id, table="messages",
+                    column="subject_enc", row_id=message.id,
+                )
+            except Exception:
+                subject = ""
+        result = {
+            "id": str(message.id), "state": message.state,
+            "campaign_id": str(message.campaign_id),
+            "campaign_name": campaign.name if campaign is not None else None,
+            "contact_id": str(message.contact_id),
+            "email": email, "display_name": display,
+            "subject_preview": subject[:80],
+            "error": message.error,
+            "placeholder": bool(
+                campaign is not None
+                and campaign.follow_up_template_source == "placeholder"
+            ),
+            "follow_up_template_source": (
+                campaign.follow_up_template_source if campaign is not None else None
+            ),
+            "source_reply_id": (
+                str(message.follow_up_reply_event_id)
+                if message.follow_up_reply_event_id else None
+            ),
+            "source_message_id": None,
+            "source_campaign_id": (
+                str(campaign.source_campaign_id)
+                if campaign is not None and campaign.source_campaign_id else None
+            ),
+            "consent_recorded": True,
+        }
+        if message.follow_up_reply_event_id is not None:
+            src_reply = repo.get(ReplyEvent, message.follow_up_reply_event_id)
+            if src_reply is not None and src_reply.message_id is not None:
+                result["source_message_id"] = str(src_reply.message_id)
+        return result
+
+    def _g6_reply_or_404(repo, reply_id: str) -> ReplyEvent:
+        rid = _parse_uuid(reply_id)
+        reply = repo.get(ReplyEvent, rid) if rid is not None else None
+        if reply is None:
+            raise AuthError(404, "not_found", message="Not found.")
+        return reply
+
+    def _g6_follow_up_or_404(repo, message_id: str) -> Message:
+        mid = _parse_uuid(message_id)
+        message = repo.get(Message, mid) if mid is not None else None
+        if message is None or message.origin != "follow_up":
+            raise AuthError(404, "not_found", message="Not found.")
+        return message
+
+    def _g6_safe_next(request: Request, payload: dict, fallback: str) -> str:
+        candidate = payload.get("next")
+        if isinstance(candidate, str):
+            safe = _safe_next_url(candidate)
+            if safe is not None:
+                return safe
+        return fallback
+
+    @app.get("/replies", name="replies_index")
+    def replies_index(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        filter_value = request.query_params.get("filter", "all")
+        if filter_value not in ("all", "matched", "quarantined"):
+            filter_value = "all"
+        intent_value = request.query_params.get("intent", "")
+        if intent_value not in ("opt_out", "positive", "negative", "auto_reply", "unknown"):
+            intent_value = ""
+        page = max(1, int(str(request.query_params.get("page", "1")) or "1")) if str(
+            request.query_params.get("page", "1")
+        ).isdigit() else 1
+        page_size = 25
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            rows = list(db.scalars(repo.select(ReplyEvent).order_by(
+                ReplyEvent.received_at.desc(), ReplyEvent.id.desc()
+            )).all())
+            total_quarantine = sum(1 for r in rows if r.message_id is None)
+            views = [_g6_reply_view(repo, cipher, r) for r in rows]
+            if filter_value == "matched":
+                views = [v for v in views if v["matched"]]
+            elif filter_value == "quarantined":
+                views = [v for v in views if v["quarantined"]]
+            if intent_value:
+                views = [v for v in views if v["intent"] == intent_value]
+            total = len(views)
+            pages = max(1, (total + page_size - 1) // page_size)
+            page = min(page, pages)
+            views = views[(page - 1) * page_size: page * page_size]
+            prev_url = (
+                f"{request.app.state.cfg.root_path}/replies?filter={filter_value}"
+                f"&intent={intent_value}&page={page - 1}" if page > 1 else None
+            )
+            next_url = (
+                f"{request.app.state.cfg.root_path}/replies?filter={filter_value}"
+                f"&intent={intent_value}&page={page + 1}" if page < pages else None
+            )
+        return _render(
+            request, "replies/index.html", auth=auth, page_title="Replies",
+            replies=views, filter=filter_value, intent=intent_value, page=page,
+            pages=pages, total=total, quarantine_count=total_quarantine,
+            prev_url=prev_url, next_url=next_url, notice=_g5_notice(request),
+            can_manage=_g5_can_manage(role),
+        )
+
+    @app.get("/replies/{reply_id}", name="reply_detail")
+    def reply_detail(request: Request, reply_id: str, auth: AuthContext = Depends(require_auth)):
+        from larcombe_core.g6.unsubscribe import get_follow_up_template
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            reply = _g6_reply_or_404(repo, reply_id)
+            view = _g6_reply_view(repo, cipher, reply)
+            if reply.body_enc is not None:
+                try:
+                    view["body"] = cipher.decrypt(
+                        reply.body_enc, tenant_id=repo.tenant_id, table="reply_events",
+                        column="body_enc", row_id=reply.id,
+                    )
+                except Exception:
+                    view["body"] = ""
+            existing = db.scalar(
+                repo.select(Message, Message.follow_up_reply_event_id == reply.id).limit(1)
+            )
+            view["follow_up_message_id"] = str(existing.id) if existing is not None else None
+            _tmpl, source = get_follow_up_template(repo)
+            can_create = (
+                reply.message_id is not None
+                and reply.reply_matches_recipient is True
+                and reply.intent == "positive"
+                and existing is None
+            )
+            follow_up_note = None
+            skip_reason = None
+            if not can_create:
+                if reply.message_id is None:
+                    skip_reason = "unmatched"
+                elif reply.intent != "positive":
+                    skip_reason = "not_positive"
+                elif reply.reply_matches_recipient is not True:
+                    skip_reason = "not_matched_positive"
+                elif existing is not None:
+                    skip_reason = "already_created"
+            source_msg = repo.get(Message, reply.message_id) if reply.message_id else None
+            source_campaign = (
+                repo.get(Campaign, source_msg.campaign_id) if source_msg is not None else None
+            )
+            follow_source = None
+            if existing is not None and source_msg is not None:
+                follow_source = {
+                    "reply_id": str(reply.id),
+                    "source_campaign_id": str(source_campaign.id) if source_campaign else None,
+                    "source_campaign_name": source_campaign.name if source_campaign else None,
+                    "source_message_id": str(source_msg.id),
+                    "follow_up_template_source": source,
+                    "placeholder": source == "placeholder",
+                }
+            decision = None
+            if reply.message_id is not None:
+                source_message = repo.get(Message, reply.message_id)
+                policy = (
+                    repo.get(CompliancePolicy, source_message.policy_id)
+                    if source_message is not None else None
+                )
+                if policy is not None:
+                    events = list(db.scalars(
+                        repo.select(ComplianceEvent)
+                        .where(ComplianceEvent.message_id == source_message.id)
+                        .order_by(ComplianceEvent.created_at.desc())
+                        .limit(20)
+                    ).all())
+                    sources_map = _g5_source_map(policy)
+                    # Prefer the event that carries an explanation/citation;
+                    # reply events may be boundary marker rows with no decision.
+                    chosen = None
+                    for candidate_event in events:
+                        if (
+                            candidate_event.explanation
+                            or candidate_event.source_ids
+                            or candidate_event.reason_code
+                        ):
+                            chosen = candidate_event
+                            break
+                    chosen = chosen or (events[0] if events else None)
+                    if chosen is not None:
+                        citation_ids = list(chosen.source_ids or [])
+                        if not citation_ids:
+                            for candidate_event in events:
+                                if candidate_event.source_ids:
+                                    citation_ids = list(candidate_event.source_ids)
+                                    break
+                        if not citation_ids:
+                            citation_ids = list(sources_map.keys())[:4]
+                        decision = {
+                            "decision": chosen.decision,
+                            "reason_code": chosen.reason_code,
+                            "explanation": (
+                                chosen.explanation
+                                or "The reply was classified and matched to this message."
+                            ),
+                            "sources": [
+                                sources_map[s] for s in citation_ids if s in sources_map
+                            ],
+                        }
+        return _render(
+            request, "replies/detail.html", auth=auth, page_title="Reply",
+            reply=view, decision=decision, can_create_follow_up=can_create,
+            follow_up_note=follow_up_note, skip_reason=skip_reason,
+            follow_up_source=follow_source, notice=_g5_notice(request),
+            can_manage=_g5_can_manage(role),
+        )
+
+    @app.post("/replies/{reply_id}/follow-up", name="reply_follow_up_create")
+    async def reply_follow_up_create(
+        request: Request, reply_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        from larcombe_core.compliance.engine import ComplianceEngine
+        from larcombe_core.g6.replies import create_follow_up_for_reply
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, f"/replies/{reply_id}")
+        cfg = request.app.state.cfg
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            reply = _g6_reply_or_404(repo, reply_id)
+            engine_obj = ComplianceEngine(repo, cipher)
+            created = create_follow_up_for_reply(
+                repo, engine_obj, cipher, reply_id=reply.id, now=clock.now(),
+                base_url=f"{cfg.origin}{cfg.root_path}", settings=request.app.state.settings,
+                actor_type="user", actor_id=str(auth.user_id),
+            )
+        if created.get("created"):
+            return _redirect(request, "/follow-ups?notice=follow_up_created")
+        return _redirect(
+            request, f"/replies/{reply_id}?notice=follow_up_skipped"
+        )
+
+    @app.get("/follow-ups", name="follow_ups_index")
+    def follow_ups_index(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        state_filter = request.query_params.get("state", "")
+        if state_filter not in ("draft", "held", "pending_review", "approved", "sent", "replied"):
+            state_filter = ""
+        page = 1
+        if str(request.query_params.get("page", "1")).isdigit():
+            page = max(1, int(str(request.query_params.get("page", "1"))))
+        page_size = 25
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            rows = list(db.scalars(repo.select(Message).where(
+                Message.origin == "follow_up"
+            ).order_by(Message.created_at.desc(), Message.id.desc())).all())
+            if state_filter:
+                rows = [m for m in rows if m.state == state_filter]
+            total = len(rows)
+            pages = max(1, (total + page_size - 1) // page_size)
+            page = min(page, pages)
+            messages = [
+                _g6_follow_up_message(repo, cipher, m)
+                for m in rows[(page - 1) * page_size: page * page_size]
+            ]
+        return _render(
+            request, "follow_ups/index.html", auth=auth, page_title="Follow-ups",
+            messages=messages, state=state_filter, page=page, pages=pages, total=total,
+            notice=_g5_notice(request), can_manage=_g5_can_manage(role),
+        )
+
+    def _g6_follow_up_values(repo, cipher, message: Message) -> dict[str, str]:
+        if isinstance(message.draft_template_json, dict):
+            return {
+                "subject": str(message.draft_template_json.get("subject", "")),
+                "body": str(message.draft_template_json.get("body", "")),
+            }
+        if message.subject_enc is not None and message.body_enc is not None:
+            try:
+                return {
+                    "subject": cipher.decrypt(
+                        message.subject_enc, tenant_id=repo.tenant_id, table="messages",
+                        column="subject_enc", row_id=message.id,
+                    ),
+                    "body": cipher.decrypt(
+                        message.body_enc, tenant_id=repo.tenant_id, table="messages",
+                        column="body_enc", row_id=message.id,
+                    ),
+                }
+            except Exception:
+                pass
+        return {"subject": "", "body": ""}
+
+    def _g6_follow_up_preview(repo, cipher, message: Message, values: dict[str, str]):
+        from larcombe_core.compliance import loader as compliance_loader
+        from larcombe_core.g5 import templates as g5_templates
+
+        tenant = repo.session.get(Tenant, repo.tenant_id)
+        policy = repo.get(CompliancePolicy, message.policy_id)
+        contact = repo.get(Contact, message.contact_id)
+        if tenant is None or policy is None or contact is None:
+            return None
+        loaded = compliance_loader.get_loaded_module(
+            policy.module_id, version=policy.module_version
+        )
+        if loaded is None:
+            return None
+        try:
+            url = None
+            if g5_templates.template_needs_unsubscribe_url(
+                values, loaded.metadata, "follow_up"
+            ):
+                url = "https://preview.invalid/u/preview"
+            rendered = g5_templates.render_message(
+                values, tenant=tenant, policy=policy, contact=contact, cipher=cipher,
+                metadata=loaded.metadata, message_kind="follow_up",
+                unsubscribe_url=url, preview=True,
+            )
+            return {"subject": rendered.subject, "body": rendered.letter_body}
+        except Exception:
+            return None
+
+    @app.get("/follow-ups/{message_id}/edit", name="follow_up_edit")
+    def follow_up_edit(
+        request: Request, message_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            message = _g6_follow_up_or_404(repo, message_id)
+            summary = _g6_follow_up_message(repo, cipher, message)
+            values = _g6_follow_up_values(repo, cipher, message)
+            preview = _g6_follow_up_preview(repo, cipher, message, values)
+        return _render(
+            request, "follow_ups/edit.html", auth=auth, page_title="Edit follow-up",
+            message=summary, values=values, preview=preview, errors=[],
+            notice=_g5_notice(request), can_manage=_g5_can_manage(role),
+        )
+
+    @app.post("/follow-ups/{message_id}/edit", name="follow_up_update")
+    async def follow_up_update(
+        request: Request, message_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        from larcombe_core.compliance.engine import ComplianceEngine
+        from larcombe_core.g6.replies import edit_follow_up
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, f"/follow-ups/{message_id}/edit")
+        cfg = request.app.state.cfg
+        subject = payload.get("subject", "")
+        body = payload.get("body", "")
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            message = _g6_follow_up_or_404(repo, message_id)
+            engine_obj = ComplianceEngine(repo, cipher)
+            try:
+                updated = edit_follow_up(
+                    repo, engine_obj, cipher, message_id=message.id, subject=subject,
+                    body=body, now=clock.now(), actor_id=str(auth.user_id),
+                    base_url=f"{cfg.origin}{cfg.root_path}",
+                    settings=request.app.state.settings,
+                )
+            except G5Error as exc:
+                if exc.status_code == 422:
+                    summary = _g6_follow_up_message(repo, cipher, message)
+                    values = {"subject": subject, "body": body}
+                    return _render(
+                        request, "follow_ups/edit.html", auth=auth,
+                        page_title="Edit follow-up", message=summary, values=values,
+                        preview=_g6_follow_up_preview(repo, cipher, message, values),
+                        errors=[exc.code], notice=None, can_manage=True,
+                        status_code=422,
+                    )
+                raise AuthError(exc.status_code, exc.code, message="Could not update.") from None
+            if updated is None or updated.state != "draft":
+                notice = "follow_up_held"
+            else:
+                notice = "follow_up_updated"
+        return _redirect(request, f"/follow-ups?notice={notice}")
+
+    # ---------------------------- G6 settings --------------------------------
+    @app.get("/settings/dns", name="settings_dns")
+    def settings_dns(request: Request, auth: AuthContext = Depends(require_auth)):
+        from larcombe_core.g6.dns_check import check_dns
+        from larcombe_core.g6.dns_settings import MODES, get_dns_settings
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        result = None
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            tenant = db.get(Tenant, auth.tenant_id)
+            dns = get_dns_settings(repo, tenant)
+            domains = list(tenant.sending_domains or [])
+            if request.query_params.get("check") == "1" and dns["domain"] and dns["selector"]:
+                resolver = getattr(request.app.state, "dns_resolver", None)
+                try:
+                    result = check_dns(
+                        dns["domain"], dns["selector"], resolver=resolver, now=clock.now()
+                    )
+                except ValueError:
+                    result = None
+        return _render(
+            request, "settings/dns.html", auth=auth, page_title="DNS diagnostics",
+            dns=dns, domains=domains, modes=list(MODES), result=result,
+            notice=_g5_notice(request), can_manage=_g5_can_manage(role),
+        )
+
+    @app.post("/settings/dns", name="settings_dns_update")
+    async def settings_dns_update(request: Request, auth: AuthContext = Depends(require_auth)):
+        from larcombe_core.g6.dns_settings import save_dns_settings
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, "/settings/dns")
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            tenant = db.get(Tenant, auth.tenant_id)
+            try:
+                save_dns_settings(
+                    repo, tenant, domain=payload.get("domain"),
+                    selector=payload.get("selector", ""), mode=payload.get("mode", "warn"),
+                    actor_id=str(auth.user_id), now=clock.now(),
+                )
+            except G5Error as exc:
+                raise AuthError(422, "validation_failed", fields=exc.fields) from None
+        next_path = _g6_safe_next(request, payload, "/settings/dns?notice=dns_updated")
+        return _redirect(request, next_path)
+
+    @app.get("/settings/unsubscribe", name="settings_unsubscribe")
+    def settings_unsubscribe(request: Request, auth: AuthContext = Depends(require_auth)):
+        from larcombe_core.g6.unsubscribe import get_unsubscribe_branding, get_unsubscribe_expiry
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            branding = get_unsubscribe_branding(repo)
+            expiry = get_unsubscribe_expiry(repo, request.app.state.settings)
+        preview = {
+            "display_name": branding.get("display_name") or auth.tenant_name,
+            "masked_recipient": "j***@example.com",
+            "intro_text": branding.get("intro_text")
+            or "Confirm below and we will stop sending you campaign emails.",
+            "logo_url": branding.get("logo_url"),
+            "accent_color": branding.get("accent_color"),
+        }
+        return _render(
+            request, "settings/unsubscribe.html", auth=auth, page_title="Unsubscribe page",
+            branding=branding, expiry_days=expiry, expiry_default=365, preview=preview,
+            notice=_g5_notice(request), can_manage=_g5_can_manage(role),
+        )
+
+    @app.post("/settings/unsubscribe", name="settings_unsubscribe_update")
+    async def settings_unsubscribe_update(
+        request: Request, auth: AuthContext = Depends(require_auth)
+    ):
+        from larcombe_core.g6.unsubscribe import (
+            save_unsubscribe_page,
+            validate_branding,
+        )
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, "/settings/unsubscribe")
+        try:
+            branding = validate_branding(
+                display_name=payload.get("display_name"),
+                accent_color=payload.get("accent_color"),
+                logo_url=payload.get("logo_url"),
+                intro_text=payload.get("intro_text"),
+            )
+            expiry = int(str(payload.get("expiry_days", "365")))
+        except (ValueError, TypeError):
+            raise AuthError(422, "validation_failed",
+                            fields=["display_name", "accent_color", "logo_url",
+                                    "intro_text", "expiry_days"]) from None
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            try:
+                save_unsubscribe_page(repo, branding=branding, expiry_days=expiry)
+            except ValueError:
+                raise AuthError(422, "validation_failed", fields=["expiry_days"]) from None
+            _g5_audit(
+                db, request, auth, "unsubscribe.settings_updated",
+                target_type="settings", target_id="unsubscribe_page",
+                after={**branding, "expiry_days": expiry},
+            )
+            repo.session.commit()
+        return _redirect(request, "/settings/unsubscribe?notice=unsubscribe_updated")
+
+    @app.get("/settings/follow-ups", name="settings_follow_ups")
+    def settings_follow_ups(request: Request, auth: AuthContext = Depends(require_auth)):
+        from larcombe_core.g6.unsubscribe import FOLLOW_UP_PLACEHOLDER, get_follow_up_template
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            template, source = get_follow_up_template(repo)
+        return _render(
+            request, "settings/follow_ups.html", auth=auth,
+            page_title="Follow-up template", template=None if source == "placeholder" else template,
+            placeholder=FOLLOW_UP_PLACEHOLDER, follow_up_template_source=source,
+            values=None, errors=None, notice=_g5_notice(request),
+            can_manage=_g5_can_manage(role),
+        )
+
+    @app.post("/settings/follow-ups", name="settings_follow_ups_update")
+    async def settings_follow_ups_update(
+        request: Request, auth: AuthContext = Depends(require_auth)
+    ):
+        from larcombe_core.g6.unsubscribe import save_follow_up_template
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, "/settings/follow-ups")
+        reset = payload.get("reset") == "1"
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            if reset:
+                row = db.get(Setting, (auth.tenant_id, "follow_up_template"))
+                if row is not None:
+                    db.delete(row)
+                _g5_audit(
+                    db, request, auth, "follow_up_template.reset",
+                    target_type="settings", target_id="follow_up_template",
+                    after={"source": "placeholder"},
+                )
+                db.commit()
+            else:
+                try:
+                    save_follow_up_template(
+                        repo, {"subject": payload.get("subject", ""),
+                               "body": payload.get("body", "")}
+                    )
+                except ValueError as exc:
+                    raise AuthError(422, str(exc)) from None
+                _g5_audit(
+                    db, request, auth, "follow_up_template.updated",
+                    target_type="settings", target_id="follow_up_template",
+                    after={"source": "tenant"},
+                )
+                repo.session.commit()
+        notice = "follow_up_template_reset" if reset else "follow_up_template_updated"
+        return _redirect(request, f"/settings/follow-ups?notice={notice}")
 
     return app

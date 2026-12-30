@@ -26,6 +26,12 @@ MODULE_METADATA = {
     "strictness": 50,
     "sticky_mark": "popia",
     "contract_version": "1",
+    "unsubscribe_link": {
+        "consent_request": "forbidden",
+        "follow_up": "allowed",
+        "reply": "allowed",
+    },
+    "unsubscribe_wording": None,
     "policy_schema": {
         "type": "object",
         "additionalProperties": False,

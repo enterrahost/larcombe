@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% set tpl = template if template is defined and template else none %}
+{% set v_subject = values.subject if values is defined and values.subject is defined and values.subject is not none else (tpl.subject if tpl else '') %}
+{% set v_body = values.body if values is defined and values.body is defined and values.body is not none else (tpl.body if tpl else '') %}
+{% set source = follow_up_template_source if follow_up_template_source is defined and follow_up_template_source else ('tenant' if tpl else 'placeholder') %}
+{% block title %}Follow-up template · Settings · Larcombe{% endblock %}
+{% block page_id %}settings-follow-ups{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Settings</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Follow-up template</h1>
+    <p data-lc-component="muted">This template is used for POPIA follow-up drafts created from positive replies. Drafts always start as drafts and need explicit operator approval.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% include "settings/_tabs.html" %}
+  {% if not can_manage|default(false) %}
+  <p data-lc-component="alert" data-lc-variant="info">You have read-only access. Changing the follow-up template requires an owner or operator.</p>
+  {% endif %}
+  {% if source == 'placeholder' or not tpl %}
+  <p data-lc-component="alert" data-lc-variant="warning" data-lc-placeholder-badge>No custom follow-up template is set. Drafts use the neutral placeholder and are marked “Needs review — placeholder template” until an operator edits and approves them.</p>
+  {% else %}
+  <p data-lc-component="alert" data-lc-variant="info">A custom follow-up template is set and will be used for new follow-up drafts.</p>
+  {% endif %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Template</h2>
+    {% if can_manage|default(false) %}
+    <form method="post" action="{{ request.url_for('settings_follow_ups_update') }}" data-lc-form="follow-up-template" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div data-lc-component="field">
+        <label for="follow-up-template-subject">Subject</label>
+        <input id="follow-up-template-subject" name="subject" type="text" maxlength="200" value="{{ v_subject }}" required>
+      </div>
+      <div data-lc-component="field">
+        <label for="follow-up-template-body">Body</label>
+        <textarea id="follow-up-template-body" name="body" rows="14" maxlength="10000" required>{{ v_body }}</textarea>
+        <p data-lc-component="hint">Plain text only; HTML is not interpreted. The opt-out line, postal address and legal name are appended automatically from the policy and sender identity.</p>
+      </div>
+      <div data-lc-component="alert" data-lc-variant="info" data-lc-merge-help>
+        <p><strong>Allowed template variables</strong></p>
+        <ul data-lc-component="merge-help">
+          <li><code data-lc-component="code">{{ '{{first_name}}' }}</code> — contact first name; falls back to “there”.</li>
+          <li><code data-lc-component="code">{{ '{{company}}' }}</code> — contact company; falls back to “your company”.</li>
+          <li><code data-lc-component="code">{{ '{{sender_name}}' }}</code> — sender name from the policy or workspace.</li>
+          <li><code data-lc-component="code">{{ '{{legal_name}}' }}</code> — legal name from the policy or workspace.</li>
+          <li><code data-lc-component="code">{{ '{{unsubscribe_url}}' }}</code> — this recipient's personal unsubscribe link. <strong>Body only</strong>; not allowed in the subject.</li>
+        </ul>
+        <p data-lc-component="hint">Only these variables are allowed. Any other variable, a malformed brace or a stray brace is rejected. The saved template is validated against POPIA follow-up rules; no template text is written to the audit log (only a hash).</p>
+      </div>
+      <div data-lc-component="form-actions">
+        <button type="submit" data-lc-component="button" data-lc-variant="primary">Save template</button>
+      </div>
+    </form>
+    {% else %}
+    <div data-lc-component="field">
+      <span data-lc-component="label">Subject</span>
+      <p data-lc-component="message-subject">{{ v_subject or '—' }}</p>
+    </div>
+    <div data-lc-component="field">
+      <span data-lc-component="label">Body template</span>
+      <pre data-lc-component="letter">{{ v_body }}</pre>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if placeholder is defined and placeholder %}
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Neutral placeholder</h2>
+      <span data-lc-component="badge" data-lc-variant="warning">Needs review</span>
+    </div>
+    <p data-lc-component="hint">Used only when no custom template is set (or after a reset). Every draft created from it is flagged for review.</p>
+    <div data-lc-component="field">
+      <span data-lc-component="label">Subject</span>
+      <p data-lc-component="message-subject">{{ placeholder.subject }}</p>
+    </div>
+    <div data-lc-component="field">
+      <span data-lc-component="label">Body template</span>
+      <pre data-lc-component="letter">{{ placeholder.body }}</pre>
+    </div>
+    {% if can_manage|default(false) %}
+    <form method="post" action="{{ request.url_for('settings_follow_ups_update') }}" data-lc-form="follow-up-template-reset">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <input type="hidden" name="reset" value="1">
+      <button type="submit" data-lc-component="button" data-lc-variant="secondary">Reset to placeholder</button>
+    </form>
+    <p data-lc-component="hint">Resetting removes the custom template. New follow-up drafts then use the neutral placeholder and are marked for review.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if errors is defined and errors %}
+  <div data-lc-component="alert" data-lc-variant="error" role="alert">
+    <p>Some fields need attention. Check the template and try again.</p>
+    {% for error in errors %}<p><code data-lc-component="code">{{ error }}</code></p>{% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

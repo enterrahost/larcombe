@@ -9,9 +9,11 @@ from sqlalchemy import and_, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from larcombe_core.audit import write_audit
+from larcombe_core.compliance import loader as compliance_loader
 from larcombe_core.compliance.engine import ComplianceEngine
 from larcombe_core.db.models import (
     Campaign,
+    CompliancePolicy,
     Contact,
     ListMembership,
     Message,
@@ -19,6 +21,8 @@ from larcombe_core.db.models import (
 )
 from larcombe_core.db.repository import tenant_repository
 from larcombe_core.g5.pacing import dispatch_gate, get_pacing
+from larcombe_core.g5.templates import link_mode_for
+from larcombe_core.g6.dns_settings import dns_hold_for_tenant
 
 PREFLIGHT_MAX_CANDIDATES = 5
 
@@ -74,6 +78,25 @@ def _hold_approved_message(
     )
     repo.session.commit()
     return True
+
+
+def _g6_hold_code(repo, message: Message) -> str | None:
+    """Link-required and DNS hold checks for a message about to be sent."""
+    policy = repo.get(CompliancePolicy, message.policy_id)
+    if policy is not None:
+        loaded = compliance_loader.get_loaded_module(
+            policy.module_id, version=policy.module_version
+        )
+        if (
+            loaded is not None
+            and link_mode_for(loaded.metadata, message.message_kind)[0] == "required"
+            and message.unsubscribe_link_rendered is False
+        ):
+            return "missing_unsubscribe_url"
+    tenant = repo.session.get(Tenant, repo.tenant_id)
+    if tenant is not None and tenant.status == "active":
+        return dns_hold_for_tenant(repo, tenant)
+    return None
 
 
 def reap_expired_leases(repo, engine, now: datetime, *, limit: int = 100) -> int:
@@ -162,6 +185,13 @@ def preflight_approved(repo, engine, now: datetime, *, batch: int = 20) -> int:
             )
             processed += 1
             continue
+        code = _g6_hold_code(repo, message)
+        if code is not None:
+            _hold_approved_message(
+                repo, message, code, now, actor_type="system", actor_id=None,
+            )
+            processed += 1
+            continue
         engine.guard_content(mid)
         repo.session.refresh(message)
         if message.state != "approved":
@@ -225,6 +255,13 @@ def lease_next(
                 actor_type="worker", actor_id=actor_id, worker_token_id=token_id,
             )
             continue
+        code = _g6_hold_code(repo, candidate)
+        if code is not None:
+            _hold_approved_message(
+                repo, candidate, code, now,
+                actor_type="worker", actor_id=actor_id, worker_token_id=token_id,
+            )
+            continue
         guard = engine.guard_content(mid)
         repo.session.refresh(candidate)
         if not guard.ok or candidate.state != "approved":
@@ -256,6 +293,16 @@ def lease_next(
         )
         if member is None:
             repo.session.rollback()
+            continue
+        code = _g6_hold_code(repo, fresh)
+        if code is not None:
+            repo.session.rollback()
+            reloaded = repo.get(Message, mid)
+            if reloaded is not None:
+                _hold_approved_message(
+                    repo, reloaded, code, now,
+                    actor_type="worker", actor_id=actor_id, worker_token_id=token_id,
+                )
             continue
         contact = repo.get(Contact, fresh.contact_id)
         if contact is None:

@@ -86,6 +86,14 @@ def build_parser() -> argparse.ArgumentParser:
         "dispatch", help="Run the G5 pre-flight re-assessor and lease-expiry reaper."
     )
     dispatch_parser.add_argument("--once", action="store_true", help="Run one pass and exit.")
+    dns_parser = subparsers.add_parser(
+        "dns", help="Read-only SPF/DKIM/DMARC diagnostics."
+    )
+    dns_sub = dns_parser.add_subparsers(dest="dns_command", metavar="<command>")
+    dns_check = dns_sub.add_parser("check", help="Check SPF, DKIM and DMARC records.")
+    dns_check.add_argument("--domain", required=True)
+    dns_check.add_argument("--selector", required=True)
+    dns_check.add_argument("--json", action="store_true", dest="as_json")
     return parser
 
 
@@ -413,5 +421,33 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         finally:
             engine.dispose()
+    if args.command == "dns":
+        import json
+
+        from larcombe_core.g6.dns_check import check_dns
+
+        if args.dns_command != "check":
+            print("usage: larcombe dns check --domain DOMAIN --selector SELECTOR", file=sys.stderr)
+            return 2
+        try:
+            result = check_dns(args.domain, args.selector)
+        except ValueError as exc:
+            print(f"larcombe dns check: {exc}", file=sys.stderr)
+            return 2
+        except Exception:
+            print("larcombe dns check: resolver_error", file=sys.stderr)
+            return 1
+        if args.as_json:
+            print(json.dumps(result, sort_keys=True))
+        else:
+            for name in ("spf", "dkim", "dmarc"):
+                record = result[name]
+                print(f"{name.upper()}: {record['status']} - {record['summary']}")
+                for warning in record.get("warnings", []):
+                    print(f"  warning: {warning}")
+            for error in result.get("errors", []):
+                print(f"error: {error}")
+            print("This is a diagnostic only; it does not certify compliance.")
+        return 1 if result.get("errors") else 0
     parser.print_help()
     return 0

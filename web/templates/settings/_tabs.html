@@ -1,4 +1,7 @@
 <nav data-lc-component="tabs" aria-label="Settings">
   <a href="{{ request.url_for('settings_guardrails') }}"{% if request.url.path.startswith('/settings/guardrails') %} aria-current="page"{% endif %}>Guardrails</a>
   <a href="{{ request.url_for('settings_workers') }}"{% if request.url.path.startswith('/settings/workers') %} aria-current="page"{% endif %}>Worker tokens and IP allowlist</a>
+  <a href="{{ request.url_for('settings_dns') }}"{% if request.url.path.startswith('/settings/dns') %} aria-current="page"{% endif %}>DNS diagnostics</a>
+  <a href="{{ request.url_for('settings_unsubscribe') }}"{% if request.url.path.startswith('/settings/unsubscribe') %} aria-current="page"{% endif %}>Unsubscribe page</a>
+  <a href="{{ request.url_for('settings_follow_ups') }}"{% if request.url.path.startswith('/settings/follow-ups') %} aria-current="page"{% endif %}>Follow-up template</a>
 </nav>

@@ -310,7 +310,8 @@ def test_acceptance_2_can_spam_allows_sequence_and_malformed_holds(
         campaign = _campaign(repo, list_row, policy, "sequence")
         body = (
             "Hello Ann,\n\nWe have news about local records. "
-            "Reply STOP to opt out.\nAcme\n1 Test Street"
+            "Reply STOP to opt out.\nUnsubscribe: https://acme.example/u/test\n"
+            "Acme\n1 Test Street"
         )
         message = _message(repo, campaign, contact, policy, kind="sequence", body=body)
         session.commit()

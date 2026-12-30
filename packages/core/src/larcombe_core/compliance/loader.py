@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 from larcombe_contracts import (
     CONTRACT_VERSION,
     CORE_CAPABILITIES,
+    MESSAGE_KINDS,
     ModuleMetadata,
     Source,
 )
@@ -54,6 +55,8 @@ _METADATA_KEYS = frozenset(
         "policy_schema",
         "sources",
         "SOURCES",
+        "unsubscribe_link",
+        "unsubscribe_wording",
     }
 )
 _METHODS = ("assess", "content_guard", "on_event", "explain")
@@ -111,6 +114,36 @@ def _coerce_source(raw: object, *, allow_mapping: bool) -> Source:
         except TypeError as exc:
             raise ValueError("source_invalid: bad fields") from exc
     raise ValueError("source_invalid: not a Source")
+
+
+def validate_unsubscribe_attrs(link: object, wording: object) -> tuple[dict[str, str], str | None]:
+    """Validate optional G6 module attrs; absent/invalid fail closed at load."""
+    if link is None:
+        link_map: dict[str, str] = {}
+    elif isinstance(link, Mapping):
+        link_map = {}
+        for kind, mode in link.items():
+            if kind not in MESSAGE_KINDS:
+                raise ValueError("unsubscribe_link_invalid: unknown message kind")
+            if mode not in ("required", "allowed", "forbidden"):
+                raise ValueError("unsubscribe_link_invalid: unknown mode")
+            link_map[kind] = mode
+    else:
+        raise ValueError("unsubscribe_link_invalid: must be a mapping")
+    if wording is None:
+        return link_map, None
+    if not isinstance(wording, str) or not 1 <= len(wording) <= 500:
+        raise ValueError("unsubscribe_wording_invalid")
+    if wording.count("{url}") != 1:
+        raise ValueError("unsubscribe_wording_invalid")
+    rest = wording.replace("{url}", "")
+    if "{" in rest or "}" in rest:
+        raise ValueError("unsubscribe_wording_invalid")
+    if any(ch in wording for ch in ("<", ">", "@")) or any(
+        ord(ch) < 32 or ord(ch) == 127 for ch in wording
+    ):
+        raise ValueError("unsubscribe_wording_invalid")
+    return link_map, wording
 
 
 def _normalise_sources(value: object, *, allow_mapping: bool) -> tuple[Source, ...]:
@@ -214,6 +247,9 @@ def build_module_metadata(raw: object) -> ModuleMetadata:
             declared_sources = so_sources
         assert declared_sources is not None
         sources = declared_sources
+    link_map, wording = validate_unsubscribe_attrs(
+        raw.get("unsubscribe_link"), raw.get("unsubscribe_wording")
+    )
     return ModuleMetadata(
         id=module_id,
         version=version,
@@ -224,6 +260,8 @@ def build_module_metadata(raw: object) -> ModuleMetadata:
         strictness=strictness,
         sticky_mark=sticky_mark,
         contract_version=contract_version,
+        unsubscribe_link=link_map,
+        unsubscribe_wording=wording,
     )
 
 
@@ -302,6 +340,13 @@ def _validate_module(
         raise ModuleInvalid(str(exc)) from None
     if sources != so_sources:
         raise ModuleInvalid("sources_not_equal")
+    try:
+        link_map, link_wording = validate_unsubscribe_attrs(
+            getattr(obj, "unsubscribe_link", None),
+            getattr(obj, "unsubscribe_wording", None),
+        )
+    except ValueError as exc:
+        raise ModuleInvalid(str(exc)) from None
     metadata = ModuleMetadata(
         id=module_id,
         version=version,
@@ -312,6 +357,8 @@ def _validate_module(
         strictness=strictness,
         sticky_mark=sticky_mark,
         contract_version=raw_contract,
+        unsubscribe_link=link_map,
+        unsubscribe_wording=link_wording,
     )
     _check_declaration(
         obj,
@@ -361,6 +408,13 @@ def _check_declaration(
         mismatch = declared.sources != metadata.sources
     if not mismatch and "SOURCES" in raw:
         mismatch = declared.sources != metadata.sources
+    if not mismatch and "unsubscribe_link" in raw:
+        mismatch = declared.unsubscribe_link != metadata.unsubscribe_link
+    if not mismatch and "unsubscribe_wording" in raw:
+        mismatch = declared.unsubscribe_wording != metadata.unsubscribe_wording
+    if first_party and (metadata.unsubscribe_link or metadata.unsubscribe_wording):
+        if "unsubscribe_link" not in raw or "unsubscribe_wording" not in raw:
+            mismatch = True
     if mismatch:
         raise ModuleInvalid("metadata_mismatch")
 

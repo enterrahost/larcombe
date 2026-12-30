@@ -23,6 +23,7 @@ from larcombe_core.g5.campaigns import G5Error
 from larcombe_core.g5.delivery import handle_delivery
 from larcombe_core.g5.dispatch import lease_next
 from larcombe_core.g5.tokens import hash_worker_token, parse_bearer, worker_token_secret
+from larcombe_core.g6.replies import handle_reply
 
 MAX_BODY = 64 * 1024
 RATE_WINDOW_SECONDS = 60
@@ -245,6 +246,39 @@ def build_worker_router() -> APIRouter:
                     if exc.status_code == 422
                     else "Request could not be completed."
                 ),
+            )
+        except ApiError as exc:
+            return _error(exc.status_code, exc.code, exc.message)
+
+    @router.post("/replies")
+    async def replies(request: Request):
+        ctx, error = _authorise(request, required_scope="replies:write", check_ip=True)
+        if error is not None:
+            return error
+        assert ctx is not None
+        try:
+            data = await _read_json(request)
+            settings = request.app.state.settings
+            cfg = request.app.state.cfg
+            cipher = request.app.state.cipher
+            engine_db = request.app.state.engine
+            with Session(engine_db) as session:
+                repo = tenant_repository(session, ctx.tenant_id, cipher=cipher)
+                engine_obj = ComplianceEngine(repo, cipher)
+                result = handle_reply(
+                    repo, engine_obj, cipher, payload=data, now=clock.now(),
+                    base_url=f"{cfg.origin}{cfg.root_path}", settings=settings,
+                    actor_type="worker", actor_id=ctx.token_id,
+                )
+            status_code = 200 if result.get("idempotent") else 201
+            return JSONResponse(
+                result, status_code=status_code, headers={"Cache-Control": "no-store"}
+            )
+        except G5Error as exc:
+            return _error(
+                exc.status_code, exc.code,
+                "Request is not valid." if exc.status_code == 422
+                else "Request could not be completed.",
             )
         except ApiError as exc:
             return _error(exc.status_code, exc.code, exc.message)

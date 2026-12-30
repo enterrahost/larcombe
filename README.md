@@ -20,10 +20,12 @@ the binding product rules.
 encryption v0), G2 (passkey/TOTP authentication, sessions, step-up, IP
 allowlists and the initial auth UI), G3 (lists, contacts, CSV import,
 policies and sticky marks), G4 (compliance engine, CAN-SPAM and POPIA
-modules, source-cited explanations) and G5 (campaigns, operator approval,
-dispatcher and pacing, worker API and tenant Sender App over SMTP) are
-complete; no release exists yet. Automated reply intake, unsubscribe and
-DNS diagnostics arrive in G6.
+modules, source-cited explanations), G5 (campaigns, operator approval,
+dispatcher and pacing, worker API and tenant Sender App over SMTP) and
+G6 (reply intake and deterministic intent, POPIA follow-up drafts for
+operator approval, public unsubscribe, and DNS diagnostics) are complete;
+no release exists yet. Audit/encryption hardening, deployment hardening
+and backups arrive in G7.
 For the gate sequence and current sign-off state see
 [IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md)
 and [docs/checkpoints-log.md](docs/checkpoints-log.md).

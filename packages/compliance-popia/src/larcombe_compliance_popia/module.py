@@ -30,6 +30,7 @@ _URL_RE = re.compile(
     r"|\b(?:[a-z0-9-]+\.)+(?:com|org|net|io|co|za|uk|au|nz|ca|de|fr|info|biz|me|app|dev|ai|xyz|online|site)\b",
     re.IGNORECASE,
 )
+_UNSUBSCRIBE_URL_VAR_RE = re.compile(r"\{\{\s*unsubscribe_url\s*\}\}", re.IGNORECASE)
 _HTML_RE = re.compile(r"<[^>]+>")
 _TRACKING_RE = re.compile(
     r"\b(?:tracking pixel|tracking link|tracking url|tracking parameter|"
@@ -298,6 +299,37 @@ _REASON_EXPLANATIONS: dict[str, tuple[str, tuple[str, ...]]] = {
         "truthful and within consent scope.",
         ("ZA-POPIA-S69", "ZA-POPIA-DM-GUIDANCE"),
     ),
+    "unsubscribe_recorded": (
+        "The recipient used the unsubscribe mechanism; permanent never-mail has been "
+        "recorded for this sender and address or company. Consent or a later positive "
+        "reply cannot override it.",
+        (
+            "ZA-POPIA-S69",
+            "ZA-POPIA-REG6",
+            "ZA-POPIA-ACT-S11",
+            "ZA-POPIA-DM-GUIDANCE",
+        ),
+    ),
+    "opt_out_recorded": (
+        "The recipient explicitly asked to stop receiving emails; permanent never-mail "
+        "has been recorded. Consent or a later positive reply cannot override it.",
+        (
+            "ZA-POPIA-S69",
+            "ZA-POPIA-REG6",
+            "ZA-POPIA-ACT-S11",
+            "ZA-POPIA-DM-GUIDANCE",
+        ),
+    ),
+    "negative_reply_recorded": (
+        "The recipient declined or said they were not interested; permanent never-mail "
+        "has been recorded. A later positive reply cannot override it.",
+        (
+            "ZA-POPIA-S69",
+            "ZA-POPIA-REG6",
+            "ZA-POPIA-ACT-S11",
+            "ZA-POPIA-DM-GUIDANCE",
+        ),
+    ),
 }
 
 
@@ -388,6 +420,8 @@ class PopiaModule:
     strictness = 50
     sticky_mark = "popia"
     contract_version = "1"
+    unsubscribe_link = MODULE_METADATA["unsubscribe_link"]
+    unsubscribe_wording = MODULE_METADATA["unsubscribe_wording"]
     DEFAULT_CONSENT_SCOPE = DEFAULT_CONSENT_SCOPE
     REASON_CODES = frozenset(_REASON_EXPLANATIONS)
 
@@ -506,6 +540,10 @@ class PopiaModule:
 
         if opt_line and _has_link(opt_line):
             reasons.append("opt_out_line_has_url")
+        if _UNSUBSCRIBE_URL_VAR_RE.search(subject_norm) or _UNSUBSCRIBE_URL_VAR_RE.search(
+            body_norm
+        ):
+            reasons.append("link_not_allowed")
         if _HTML_RE.search(scan_all):
             reasons.append("html_not_allowed")
             reasons.append("link_not_allowed")

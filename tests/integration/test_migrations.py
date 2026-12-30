@@ -169,7 +169,11 @@ def test_rls_policies_and_triggers_exist(owner_engine) -> None:
         assert (table, "tenant_isolation") in policies, table
     assert ("audit_log", "audit_global_insert") in policies
     for table in APPEND_ONLY_TABLES:
-        assert (table, "forbid_mutation") in triggers, table
+        if table == "reply_events":
+            # G6 allows only the one-way processed_at/reply_matches_recipient update.
+            assert (table, "guard_reply_events") in triggers, table
+        else:
+            assert (table, "forbid_mutation") in triggers, table
     assert ("ledger_marks", "guard_ledger_marks") in triggers
     assert ("ledger_one_shot", "guard_ledger_one_shot") in triggers
     assert ("ledger_send_hold", "guard_ledger_send_hold") in triggers
@@ -189,7 +193,11 @@ def test_app_role_grants_match_adr(owner_engine) -> None:
         for table in APPEND_ONLY_TABLES:
             assert privilege(table, "SELECT")
             assert privilege(table, "INSERT")
-            assert not privilege(table, "UPDATE"), table
+            if table == "reply_events":
+                # G6 grants only the guarded one-way processed_at update.
+                assert privilege(table, "UPDATE"), table
+            else:
+                assert not privilege(table, "UPDATE"), table
             assert not privilege(table, "DELETE"), table
         for table in ("tenants", "users", "memberships"):
             assert privilege(table, "SELECT"), table
@@ -236,3 +244,108 @@ def test_downgrade_to_base_and_upgrade_again(owner_engine, test_db_url) -> None:
                  "WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity "
                  "AND c.relforcerowsecurity")
         ).scalar() == len(RLS_TABLES)
+
+
+@pytest.mark.gate_g6
+def test_migration_0004_g6_objects_indexes_grants_and_triggers(owner_engine) -> None:
+    inspector = inspect(owner_engine)
+    tables = set(inspector.get_table_names())
+    assert {"unsubscribe_tokens", "public_rate_limits"} <= tables
+    cols = {t: {c["name"] for c in inspector.get_columns(t)} for t in tables}
+    assert {
+        "origin", "source_campaign_id", "source_reply_event_id",
+        "follow_up_template_source",
+    } <= cols["campaigns"]
+    assert {
+        "origin", "follow_up_reply_event_id", "draft_template_json",
+        "unsubscribe_link_rendered",
+    } <= cols["messages"]
+    assert {
+        "processed_at", "reply_matches_recipient", "from_email_enc",
+        "subject_enc", "classification_json",
+    } <= cols["reply_events"]
+    assert {
+        "tenant_id", "token_hash", "recipient_key", "email_hash", "policy_id",
+        "message_id", "expires_at", "revoked_at", "applied_at", "created_at",
+        "revoked_reason",
+    } <= cols["unsubscribe_tokens"]
+    with owner_engine.connect() as conn:
+        indexes = {
+            (table, name)
+            for table, name in conn.execute(
+                text("SELECT tablename, indexname FROM pg_indexes WHERE schemaname='public'")
+            ).all()
+        }
+        triggers = {
+            (table, name)
+            for table, name in conn.execute(
+                text(
+                    "SELECT event_object_table, trigger_name FROM information_schema.triggers "
+                    "WHERE trigger_schema='public'"
+                )
+            ).all()
+        }
+        checks = {
+            (table, name)
+            for table, name in conn.execute(
+                text(
+                    "SELECT c.relname, con.conname FROM pg_constraint con "
+                    "JOIN pg_class c ON c.oid = con.conrelid "
+                    "WHERE con.contype='c' AND c.relnamespace='public'::regnamespace"
+                )
+            ).all()
+        }
+        reply_fn = conn.execute(
+            text("SELECT pg_get_functiondef('larcombe.guard_reply_events()'::regprocedure)")
+        ).scalar()
+        token_fn = conn.execute(
+            text("SELECT pg_get_functiondef('larcombe.guard_unsubscribe_tokens()'::regprocedure)")
+        ).scalar()
+        rls = {
+            name: (enabled, forced)
+            for name, enabled, forced in conn.execute(
+                text(
+                    "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class "
+                    "WHERE relname IN ('reply_events','unsubscribe_tokens',"
+                    "'public_rate_limits')"
+                )
+            ).all()
+        }
+
+        def privilege(table: str, action: str) -> bool:
+            return bool(conn.execute(
+                text("SELECT has_table_privilege('larcombe_app', :tbl, :action)"),
+                {"tbl": f"public.{table}", "action": action},
+            ).scalar())
+
+        for table in ("unsubscribe_tokens", "public_rate_limits"):
+            assert privilege(table, "SELECT") and privilege(table, "INSERT")
+            assert privilege(table, "UPDATE")
+            assert not privilege(table, "DELETE")
+        assert privilege("reply_events", "UPDATE")
+        assert not privilege("reply_events", "DELETE")
+    assert ("reply_events", "uq_reply_events_tenant_idempotency") in indexes
+    assert ("reply_events", "ix_reply_events_tenant_processed_at") in indexes
+    assert ("campaigns", "uq_campaigns_tenant_source_reply") in indexes
+    assert ("campaigns", "ix_campaigns_tenant_source_campaign") in indexes
+    assert ("messages", "uq_messages_tenant_follow_up_reply") in indexes
+    assert ("messages", "ix_messages_tenant_origin_state") in indexes
+    assert ("unsubscribe_tokens", "ix_unsubscribe_tokens_tenant") in indexes
+    assert ("reply_events", "guard_reply_events") in triggers
+    assert ("unsubscribe_tokens", "guard_unsubscribe_tokens") in triggers
+    assert ("campaigns", "ck_campaigns_origin") in checks
+    assert ("campaigns", "ck_campaigns_follow_up_template_source") in checks
+    assert ("messages", "ck_messages_origin") in checks
+    assert "processed_at" in reply_fn and "reply_matches_recipient" in reply_fn
+    assert "DELETE" in reply_fn
+    assert "identity columns are immutable" in token_fn
+    assert "one-way" in token_fn
+    assert rls["reply_events"] == (True, True)
+    assert rls["unsubscribe_tokens"] == (False, False)
+    assert rls["public_rate_limits"] == (False, False)
+    # ORM metadata now mirrors the G6 reply_events indexes as well.
+    model_indexes = {idx.name for idx in Base.metadata.tables["reply_events"].indexes}
+    assert {
+        "uq_reply_events_tenant_idempotency",
+        "ix_reply_events_tenant_processed_at",
+    } <= model_indexes

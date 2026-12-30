@@ -95,6 +95,7 @@
     /* Layout */
     --lc-layout-max: 72rem;
     --lc-layout-auth: 30rem;
+    --lc-layout-public: 34rem;
     --lc-layout-gutter: clamp(1rem, 4vw, 2rem);
     --lc-topbar-height: 3.75rem;
   }
@@ -877,6 +878,15 @@
     font-weight: var(--lc-weight-medium);
   }
 
+  [data-lc-component="table"] td [data-lc-component="button"],
+  [data-lc-component="table"] td button {
+    white-space: nowrap;
+  }
+
+  [data-lc-component="table"] td [data-lc-component="actions"] {
+    min-width: 9rem;
+  }
+
   [data-lc-component="empty"] {
     padding: var(--lc-space-5);
     border: 1px dashed var(--lc-color-border-strong);
@@ -1234,6 +1244,57 @@
 
   [data-lc-component="alert"] > * + * {
     margin-top: var(--lc-space-2);
+  }
+
+  /* G6: public unsubscribe page and replies/follow-ups */
+  [data-lc-component="public-shell"] {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: clamp(2rem, 7vh, 4.5rem) var(--lc-layout-gutter) var(--lc-space-7);
+  }
+
+  [data-lc-component="public-shell"] > [data-lc-component="card"] {
+    width: min(100%, var(--lc-layout-public));
+  }
+
+  [data-lc-component="public-logo"] {
+    margin: 0 0 var(--lc-space-4);
+  }
+
+  [data-lc-component="public-logo"] img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--lc-radius-sm);
+  }
+
+  [data-lc-component="public-preview"] {
+    padding: var(--lc-space-4);
+    border: 1px solid var(--lc-color-border);
+    border-radius: var(--lc-radius-md);
+    background: var(--lc-color-bg);
+    display: grid;
+    gap: var(--lc-space-3);
+  }
+
+  [data-lc-component="public-preview"] h3 {
+    margin: 0;
+  }
+
+  [data-lc-component="public-preview"] [data-lc-component="button"] {
+    justify-self: start;
+  }
+
+  [data-lc-component="nav"] [data-lc-component="badge"] {
+    margin-left: 0.3rem;
+    padding: 0.05rem 0.4rem;
+    font-size: 0.7rem;
+    vertical-align: middle;
+  }
+
+  [data-lc-component="tabs"] + [data-lc-component="tabs"] {
+    margin-top: calc(var(--lc-space-3) * -1);
   }
 
   @media (max-width: 48rem) {

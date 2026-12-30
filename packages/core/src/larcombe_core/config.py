@@ -99,6 +99,12 @@ class Settings(BaseSettings):
     worker_token_secret: SecretStr | None = Field(
         default=None, validation_alias="LARCOMBE_WORKER_TOKEN_SECRET"
     )
+    unsubscribe_expiry_days: int = Field(
+        default=365, ge=1, le=3650, validation_alias="LARCOMBE_UNSUBSCRIBE_EXPIRY_DAYS"
+    )
+    unsubscribe_rate_limit: int = Field(
+        default=30, ge=1, le=600, validation_alias="LARCOMBE_UNSUBSCRIBE_RATE_LIMIT"
+    )
 
     @field_validator("tenant_timezone")
     @classmethod

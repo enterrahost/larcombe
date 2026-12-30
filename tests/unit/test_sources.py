@@ -12,6 +12,7 @@ from larcombe_compliance_can_spam import get_module as get_can_spam
 from larcombe_compliance_popia import SOURCES as POPIA_SOURCES
 from larcombe_compliance_popia import get_module as get_popia
 from larcombe_contracts import Source
+from larcombe_core.compliance.loader import validate_unsubscribe_attrs
 
 pytestmark = pytest.mark.gate_g4
 
@@ -92,6 +93,120 @@ def test_can_spam_statute_uses_correct_chapter_range() -> None:
     assert "7705" not in statute.provision
     # The official govinfo chapter 103 URL is the authoritative link.
     assert "USCODE-2024-title15-chap103.htm" in statute.url
+
+
+@pytest.mark.parametrize(
+    ("module", "expected_link", "expected_wording"),
+    [
+        (
+            get_popia(),
+            {
+                "consent_request": "forbidden",
+                "follow_up": "allowed",
+                "reply": "allowed",
+            },
+            None,
+        ),
+        (
+            get_can_spam(),
+            {
+                "sequence": "required",
+                "follow_up": "required",
+                "reply": "required",
+            },
+            "Unsubscribe: {url}",
+        ),
+    ],
+)
+def test_g6_unsubscribe_module_attributes(
+    module, expected_link, expected_wording
+) -> None:
+    assert dict(module.unsubscribe_link) == expected_link
+    assert module.unsubscribe_wording == expected_wording
+    metadata = module.__class__.__module__.replace(".module", ".metadata")
+    import importlib
+
+    mod_meta = importlib.import_module(metadata).MODULE_METADATA
+    assert mod_meta["unsubscribe_link"] == expected_link
+    assert mod_meta["unsubscribe_wording"] == expected_wording
+
+
+@pytest.mark.parametrize(
+    ("module", "codes", "expected_ids"),
+    [
+        (
+            get_popia(),
+            (
+                "unsubscribe_recorded",
+                "opt_out_recorded",
+                "negative_reply_recorded",
+            ),
+            {
+                "ZA-POPIA-S69",
+                "ZA-POPIA-REG6",
+                "ZA-POPIA-ACT-S11",
+                "ZA-POPIA-DM-GUIDANCE",
+            },
+        ),
+        (
+            get_can_spam(),
+            (
+                "unsubscribe_recorded",
+                "opt_out_recorded",
+                "negative_reply_recorded",
+                "missing_unsubscribe_url",
+            ),
+            {
+                "US-CANSPAM-STATUTE",
+                "US-CANSPAM-RULE",
+                "US-FTC-GUIDE",
+            },
+        ),
+    ],
+)
+def test_g6_reason_codes_cite_expected_sources(
+    module, codes, expected_ids
+) -> None:
+    for code in codes:
+        explanation = module.explain(code)
+        assert explanation.text.strip()
+        assert set(explanation.source_ids) == expected_ids
+
+
+@pytest.mark.parametrize("module", [get_popia(), get_can_spam()])
+def test_g6_unsubscribe_attributes_pass_loader_validation(module) -> None:
+    link, wording = validate_unsubscribe_attrs(
+        module.unsubscribe_link, module.unsubscribe_wording
+    )
+    assert link == dict(module.unsubscribe_link)
+    assert wording == module.unsubscribe_wording
+
+
+@pytest.mark.parametrize(
+    ("link", "wording"),
+    [
+        (["not-a-mapping"], None),
+        ({"sequence": "sometimes"}, None),
+        ({"unknown_kind": "forbidden"}, None),
+        ({"sequence": "required"}, ""),
+        ({"sequence": "required"}, "Unsubscribe me"),
+        (
+            {"sequence": "required"},
+            "Unsubscribe: {url} {url}",
+        ),
+        (
+            {"sequence": "required"},
+            "Unsubscribe: {url} {{other}}",
+        ),
+        ({"sequence": "required"}, "Unsubscribe: <b>{url}</b>"),
+        ({"sequence": "required"}, "Unsubscribe: mailto:{url}@example.com"),
+        ({"sequence": "required"}, "Unsubscribe: {url}\x00"),
+        ({"sequence": "required"}, "x" * 500 + "{url}"),
+    ],
+)
+def test_invalid_unsubscribe_attributes_are_rejected(link, wording) -> None:
+    with pytest.raises(ValueError):
+        validate_unsubscribe_attrs(link, wording)
 
 
 @pytest.mark.parametrize("module", [get_popia(), get_can_spam()])
