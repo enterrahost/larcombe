@@ -37,7 +37,7 @@
 |---|---|---|---|
 | `US-CANSPAM-STATUTE` | CAN-SPAM Act of 2003, 15 U.S.C. §§ 7701–7713 (esp. § 7704 requirements) | https://www.govinfo.gov/content/pkg/USCODE-2024-title15/html/USCODE-2024-title15-chap103.htm | Primary statute |
 | `US-CANSPAM-RULE` | FTC CAN-SPAM Rule, 16 CFR Part 316 | https://www.ecfr.gov/current/title-16/chapter-I/subchapter-C/part-316 | Implementing rules |
-| `US-FTC-GUIDE` | FTC, "CAN-SPAM Act: A Compliance Guide for Business" | https://www.ftc.gov/business-guidance/resources/can-spam-act-compliance-guide-business (browser check required; FTC blocks automated clients) | Plain-language compliance checklist |
+| `US-FTC-GUIDE` | FTC, "CAN-SPAM Act: A Compliance Guide for Business" | https://www.ftc.gov/business-guidance/resources/can-spam-act-compliance-guide-business (verified in a desktop browser 2026-12-30; FTC blocks automated clients with 403) | Plain-language compliance checklist |
 
 **How the module maps to the law** (15 U.S.C. § 7704)
 
