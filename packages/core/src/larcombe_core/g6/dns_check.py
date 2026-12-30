@@ -49,7 +49,12 @@ def _clock() -> float:
 def _default_resolver():
     if _RESOLVER_OVERRIDE is not None:
         return _RESOLVER_OVERRIDE
-    return dns.resolver.Resolver()
+    resolver = dns.resolver.Resolver()
+    # Keep the authenticated home dashboard bounded even on an unreachable
+    # resolver; explicit/cached diagnostics keep the normal resolver behavior.
+    resolver.timeout = 1.5
+    resolver.lifetime = 2.5
+    return resolver
 
 
 def _txt_strings(record: Any) -> tuple[str, float]:

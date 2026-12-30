@@ -1,0 +1,40 @@
+<div data-lc-tour-overlay hidden>
+  <div data-lc-tour-backdrop></div>
+  <section data-lc-tour-dialog role="dialog" aria-modal="true" aria-labelledby="lc-tour-title" aria-describedby="lc-tour-body" tabindex="-1">
+    <p data-lc-tour-progress aria-live="polite"></p>
+    <h2 id="lc-tour-title"></h2>
+    <p id="lc-tour-body"></p>
+    <div data-lc-tour-actions>
+      <button type="button" data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" data-lc-tour-skip>Skip tour</button>
+      <span data-lc-tour-spacer></span>
+      <button type="button" data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" data-lc-tour-back hidden>Back</button>
+      <button type="button" data-lc-component="button" data-lc-variant="primary" data-lc-size="small" data-lc-tour-next>Next</button>
+    </div>
+  </section>
+</div>
+<ol data-lc-tour-steps hidden>
+  <li data-lc-tour-step
+      data-lc-tour-target="[data-lc-tour='intro']"
+      data-lc-tour-title="Welcome to Larcombe"
+      data-lc-tour-body="This is your home base. In about a minute we will show you how work moves from a policy to an approved, recorded send, and where to look when something needs you."></li>
+  <li data-lc-tour-step
+      data-lc-tour-target="[data-lc-tour='workflow']"
+      data-lc-tour-title="Follow the workflow"
+      data-lc-tour-body="Policies set the rules, lists and contacts choose who may be contacted, and campaigns hold the message. Nothing sends until an operator reviews and approves it, and replies or unsubscribes feed back into the ledgers."></li>
+  <li data-lc-tour-step
+      data-lc-tour-target="[data-lc-tour='attention']"
+      data-lc-tour-title="Check what needs attention"
+      data-lc-tour-body="Ambiguous deliveries, failed messages, held or unreviewed work, quarantined replies and drafts waiting for approval appear here first. When this card says nothing needs attention, there is no operator action waiting."></li>
+  <li data-lc-tour-step
+      data-lc-tour-target="[data-lc-tour='metrics']"
+      data-lc-tour-title="Read the numbers at a glance"
+      data-lc-tour-body="These cards summarise audiences, sending pace, delivery reports, replies, unsubscribes and DNS setup health. DNS health is setup diagnostics, not inbox placement."></li>
+  <li data-lc-tour-step
+      data-lc-tour-target="[data-lc-tour='nav']"
+      data-lc-tour-title="Find every area in the navigation"
+      data-lc-tour-body="Dashboard is home. Lists, Contacts and Policies hold your audience and rules; Campaigns and Review cover sending; Replies, Follow-ups and Quarantine cover inbound responses; Settings holds pacing, worker access, DNS and page text."></li>
+  <li data-lc-tour-step
+      data-lc-tour-target="[data-lc-tour='help']"
+      data-lc-tour-title="Open the guide any time"
+      data-lc-tour-body="The Guide explains every page and the key terms in plain language. Reopen this tour with Take the tour on the dashboard, or by choosing Take the tour in the Guide."></li>
+</ol>

@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="{{ request.url_for('static', path='css/style.css') }}" data-lc-style="system-default">
   {% if custom_css_url %}<link rel="stylesheet" href="{{ custom_css_url }}" data-lc-style="custom">{% endif %}
   <script src="{{ request.url_for('static', path='js/auth.js') }}" defer></script>
+  <script src="{{ request.url_for('static', path='js/guide.js') }}" defer></script>
 </head>
 <body data-lc-page="{% block page_id %}page{% endblock %}" data-lc-home-url="{{ request.url_for('home') }}">
   <a data-lc-component="skip-link" href="#main">Skip to content</a>
@@ -18,7 +19,8 @@
       {% if authenticated %}
       {% set current_path = request.url.path %}
       {% set quarantine_view = current_path == '/replies' and request.query_params.get('filter') == 'quarantined' %}
-      <nav data-lc-component="nav" aria-label="Primary">
+      <nav data-lc-component="nav" aria-label="Primary" data-lc-tour="nav">
+        <a href="{{ request.url_for('home') }}"{% if current_path == '/' %} aria-current="page"{% endif %}>Dashboard</a>
         <a href="{{ request.url_for('lists_index') }}"{% if current_path == '/lists' or current_path.startswith('/lists/') %} aria-current="page"{% endif %}>Lists</a>
         <a href="{{ request.url_for('contacts_index') }}"{% if current_path == '/contacts' or current_path.startswith('/contacts/') %} aria-current="page"{% endif %}>Contacts</a>
         <a href="{{ request.url_for('policies_index') }}"{% if current_path == '/policies' or current_path.startswith('/policies/') %} aria-current="page"{% endif %}>Policies</a>
@@ -31,6 +33,7 @@
         <a href="{{ request.url_for('sessions_page') }}"{% if current_path == '/account/sessions' %} aria-current="page"{% endif %}>Sessions</a>
       </nav>
       <div data-lc-component="account-chip">
+        <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" data-lc-tour="help" href="{{ request.url_for('guide_page') }}"{% if current_path == '/guide' %} aria-current="page"{% endif %}>Guide</a>
         {% if tenant_name %}<span data-lc-component="badge" data-lc-variant="tenant">{{ tenant_name }}</span>{% endif %}
         {% if user_display_name %}<span data-lc-component="user-name">{{ user_display_name }}</span>{% endif %}
         <form method="post" action="{{ request.url_for('logout') }}" data-lc-component="logout">
@@ -44,6 +47,7 @@
   <main id="main" data-lc-region="main">
     {% block content %}{% endblock %}
   </main>
+  {% include "partials/tour.html" %}
   <footer data-lc-region="footer">
     <p data-lc-component="footnote">Larcombe keeps the record of who may be mailed and why.</p>
   </footer>

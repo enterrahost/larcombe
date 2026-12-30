@@ -26,6 +26,7 @@ LOGIN_PATTERN = re.compile(r"/login(?:\?.*)?$")
 TOTP_SETUP_PATTERN = re.compile(r"/auth/totp/setup(?:\?.*)?$")
 RECOVERY_PATTERN = re.compile(r"/auth/recovery-codes(?:\?.*)?$")
 SESSIONS_PATTERN = re.compile(r"/account/sessions(?:\?.*)?$")
+DASHBOARD_PATTERN = re.compile(r"/$")
 
 
 def _totp_secret_enc(admin_database_url: str, user_id: str) -> bytes | None:
@@ -227,7 +228,17 @@ def test_invite_passkey_totp_recovery_sign_in(live_app) -> None:
             sign_out()
             fill_email()
             page.locator('[data-lc-action="passkey-login"]').click()
-            _wait_for_url(page, SESSIONS_PATTERN, "the sessions page after passkey login")
+            _wait_for_url(page, DASHBOARD_PATTERN, "the dashboard after passkey login")
+            assert page.url == f"{live_app.origin}/"
+            assert page.locator("h1").inner_text().strip() == "Dashboard"
+            assert page.locator("body").get_attribute("data-lc-page") == "dashboard"
+            # First visit auto-opens the tour; dismiss it before using the page.
+            page.locator("[data-lc-tour-dialog]").wait_for(state="visible")
+            page.locator("[data-lc-tour-skip]").click()
+            page.locator("[data-lc-tour-dialog]").wait_for(state="hidden")
+            # Sessions stays reachable from the nav even though login lands on Dashboard.
+            page.locator('nav[data-lc-component="nav"] a', has_text="Sessions").click()
+            _wait_for_url(page, SESSIONS_PATTERN, "the sessions page via the nav link")
             assert page.url == f"{live_app.origin}/account/sessions"
             assert page.locator("h1").inner_text().strip() == "Sessions"
             assert page.locator('[data-lc-component="session"]').count() >= 1
@@ -238,7 +249,10 @@ def test_invite_passkey_totp_recovery_sign_in(live_app) -> None:
             totp_code = pyotp.TOTP(secret).at(int(time.time()) + 30)
             page.fill("#login-totp-code", totp_code)
             page.locator('[data-lc-factor="totp"]').click()
-            _wait_for_url(page, SESSIONS_PATTERN, "the sessions page after TOTP login")
+            _wait_for_url(page, DASHBOARD_PATTERN, "the dashboard after TOTP login")
+            assert page.url == f"{live_app.origin}/"
+            assert page.locator("h1").inner_text().strip() == "Dashboard"
+            assert page.locator("[data-lc-tour-overlay]").get_attribute("hidden") is not None
 
             # The step-up page renders for the authenticated session.
             page.goto(f"{live_app.origin}/auth/step-up", wait_until="load")
@@ -251,8 +265,10 @@ def test_invite_passkey_totp_recovery_sign_in(live_app) -> None:
             page.fill("#login-recovery-code", recovery_codes[0])
             page.locator('[data-lc-factor="recovery"]').click()
             _wait_for_url(
-                page, SESSIONS_PATTERN, "the sessions page after recovery-code login"
+                page, DASHBOARD_PATTERN, "the dashboard after recovery-code login"
             )
+            assert page.url == f"{live_app.origin}/"
+            assert page.locator("h1").inner_text().strip() == "Dashboard"
             sign_out()
 
             fill_email()

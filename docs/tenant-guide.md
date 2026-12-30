@@ -93,6 +93,43 @@ the allowlist.
 7. Watch **Replies**, **Quarantine**, **Review** and **Follow-ups**; run
    `larcombe audit verify` periodically as described in §10.
 
+### Dashboard and first-time guide
+
+Signing in opens the **Dashboard** at `/`. Every role can view it read-only.
+It shows what needs attention, the five-step workflow, a getting-started
+checklist until the first send, and live tenant totals. The first dashboard
+visit opens a short guided tour; **Guide** in the account bar (also `/guide`)
+explains every page and key term in plain language. The tour and checklist use
+browser storage only and do not change tenant data.
+
+Dashboard totals are read from the tenant's existing records:
+
+- **Lists / Active contacts** — list count and memberships; active contacts are
+  contacts not matched by a current permanent never-mail rule (exact email or
+  company-scoped key in the contact's alias class). Liftable POPIA send holds
+  are not counted as do-not-mail.
+- **Do not mail** — distinct recipient keys (addresses and companies) in the
+  permanent suppression ledger, with counts by row and reason. **Unsubscribes**
+  counts distinct email-scoped `opt_out` suppressions.
+- **Active campaigns / Sending pace** — campaign status counts and the current
+  guardrail pace (`per hour`, daily cap, tenant timezone).
+- **Delivery rate (last 30 days)** — messages in `sent`/`replied` over that
+  window divided by those plus messages in `failed`; shown as `—` when there
+  are no outcomes.
+- **Failed deliveries** — currently `failed` messages, grouped from the latest
+  delivery report (`recipient_rejected`, `sender_rejected`, `data_rejected`,
+  `temporary`, `connection_auth`, `other`). This release has no separate
+  asynchronous DSN or mailbox-provider bounce webhook: the card reflects
+  recorded delivery reports and the suppression ledger, not post-send inbox
+  bounce classification. A `hard_bounce` suppression appears only if it was
+  recorded in the ledger.
+- **Positive replies** — inbound replies classified `positive` (with the count
+  received in the last 30 days).
+- **DNS health** — a 0–100 setup-health heuristic per SPF/DKIM/DMARC record
+  from the same read-only diagnostics as **Settings → DNS**. It is not inbox
+  placement and does not guarantee deliverability. If DNS is not configured,
+  or the lookup fails, the card links to the diagnostics page instead.
+
 ## 3. Lists and contacts
 
 ### Lists
@@ -437,7 +474,9 @@ larcombe dns check --domain acme.example --selector mail [--json]
 
 Diagnostics are advisory checks of public DNS, not a deliverability guarantee.
 The portal's DNS page uses its own resolver/cache and does not expose provider
-credentials.
+credentials. The dashboard's **DNS health** card shows the same checks as a
+0–100 setup-health score (100 clean; missing/malformed records fail); open
+**Settings → DNS** for the underlying record summaries and warnings.
 
 ## 10. Audit, keys and doctor
 

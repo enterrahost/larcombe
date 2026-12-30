@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% block title %}How Larcombe works · Guide · Larcombe{% endblock %}
+{% block page_id %}guide{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Guide</p>
+    <div data-lc-component="section-header">
+      <h1 data-lc-component="heading" data-lc-level="1">How Larcombe works</h1>
+      <div data-lc-component="actions">
+        <a data-lc-component="button" data-lc-variant="primary" data-lc-size="small" href="{{ request.url_for('home') }}?tour=1">Take the tour</a>
+        <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('home') }}">Back to dashboard</a>
+      </div>
+    </div>
+    <p data-lc-component="muted">A plain-language map of Larcombe: what it checks, how work moves, what each page is for, and the terms you will see. No prior knowledge assumed.</p>
+  </header>
+
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="intro">
+    <div data-lc-component="section-header">
+      <h2>Larcombe in 60 seconds</h2>
+      <span data-lc-component="badge">Start here</span>
+    </div>
+    <p>Larcombe is a self-hosted control plane for compliant email outreach. It records the rules you send under, checks every message against them, and keeps a durable record of who may be mailed and why. A separate tenant-run Sender App delivers approved work through your own provider.</p>
+    <ul data-lc-component="guide-bullets">
+      <li><strong>You define the work.</strong> Policies set the rules and sender wording, lists and contacts choose who may be emailed, and campaigns hold the subject and body.</li>
+      <li><strong>Larcombe checks every message.</strong> A deterministic compliance type such as CAN-SPAM or POPIA reviews content and recipient state, and records the decision with its plain-language explanation and official sources.</li>
+      <li><strong>An operator approves every message.</strong> Nothing auto-sends, drafts wait for an operator, and ambiguous delivery is never retried automatically.</li>
+      <li><strong>Stops stay stopped.</strong> Replies and public unsubscribe actions update durable ledgers automatically. Hard-bounce, complaint, manual, legal-hold and imported suppression rows are not created automatically: this release has no DSN or mailbox-provider bounce/complaint webhook and no operator screen or import command for them. A permanent do-not-mail row is never lifted by a later reply.</li>
+    </ul>
+    <p data-lc-component="hint">Larcombe's compliance checks encode product requirements and cited public sources. They are not legal advice or a compliance certificate; legal review is required before commercial use.</p>
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="workflow">
+    <div data-lc-component="section-header">
+      <h2>How work moves through Larcombe</h2>
+      <span data-lc-component="count">5 steps</span>
+    </div>
+    <ol data-lc-component="workflow-steps">
+      <li data-lc-workflow-step="policies">
+        <span data-lc-component="workflow-number" aria-hidden="true">1</span>
+        <div>
+          <h3><a href="{{ request.url_for('policies_index') }}">Policies</a></h3>
+          <p data-lc-component="hint">Set the rules and sender wording your lists send under.</p>
+        </div>
+      </li>
+      <li data-lc-workflow-step="audience">
+        <span data-lc-component="workflow-number" aria-hidden="true">2</span>
+        <div>
+          <h3><a href="{{ request.url_for('lists_index') }}">Lists &amp; Contacts</a></h3>
+          <p data-lc-component="hint">Choose who may be contacted; import contacts or add them.</p>
+        </div>
+      </li>
+      <li data-lc-workflow-step="campaigns">
+        <span data-lc-component="workflow-number" aria-hidden="true">3</span>
+        <div>
+          <h3><a href="{{ request.url_for('campaigns_index') }}">Campaigns</a></h3>
+          <p data-lc-component="hint">Write the subject and body, choose a list, and preview each letter.</p>
+        </div>
+      </li>
+      <li data-lc-workflow-step="review">
+        <span data-lc-component="workflow-number" aria-hidden="true">4</span>
+        <div>
+          <h3><a href="{{ request.url_for('campaigns_index') }}">Approve messages</a></h3>
+          <p data-lc-component="hint">Open a campaign to preview each letter and approve it as an operator. Review is the read-only queue for held or ambiguous items.</p>
+        </div>
+      </li>
+      <li data-lc-workflow-step="replies">
+        <span data-lc-component="workflow-number" aria-hidden="true">5</span>
+        <div>
+          <h3><a href="{{ request.url_for('replies_index') }}">Replies &amp; follow-ups</a></h3>
+          <p data-lc-component="hint">Replies and unsubscribes stop or continue sequences; follow-ups wait for review.</p>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="pages">
+    <div data-lc-component="section-header">
+      <h2>The pages</h2>
+      <span data-lc-component="count">What each page is for</span>
+    </div>
+    <div data-lc-component="guide-grid">
+      <article data-lc-component="guide-item">
+        <h3><a href="{{ request.url_for('home') }}">Dashboard</a></h3>
+        <p>Your home. Shows what needs attention, the workflow, a getting-started checklist and at-a-glance metrics for audiences, sending, delivery reports, replies, unsubscribes and DNS setup health.</p>
+      </article>
+      <article data-lc-component="guide-item">
+        <h3><a href="{{ request.url_for('lists_index') }}">Lists</a></h3>
+        <p>Groups of contacts you may email under one compliance policy. Create a list, attach a policy, add contacts and work through imports.</p>
+      </article>
+      <article data-lc-component="guide-item">
+        <h3><a href="{{ request.url_for('contacts_index') }}">Contacts</a></h3>
+        <p>The people in your workspace. Add, edit or delete contacts; email addresses and names are encrypted at rest, with an exact-match lookup for dedupe.</p>
+      </article>
+      <article data-lc-component="guide-item">
+        <h3><a href="{{ request.url_for('policies_index') }}">Policies</a></h3>
+        <p>The rules and sender wording a list sends under. Choose CAN-SPAM (United States, strictness 10) or POPIA (South Africa, strictness 50). A policy pins its compliance type and version; unused policies can be disabled but are never deleted.</p>
+      </article>
+      <article data-lc-component="guide-item">
+        <h3><a href="{{ request.url_for('campaigns_index') }}">Campaigns</a></h3>
+        <p>Subject, body and audience. Write a plain-text template with merge variables, preview each recipient's letter, activate the campaign to create draft messages, and have an operator approve them.</p>
+      </article>
+      <article data-lc-component="guide-item">
+        <h3><a href="{{ request.url_for('review_index') }}">Review</a></h3>
+        <p>The queue for messages that are held, pending review, failed or possibly sent. Read the decision explanation and cited sources; this queue is read-only and never retries an ambiguous send.</p>
+      </article>
+      <article data-lc-component="guide-item">
+        <h3><a href="{{ request.url_for('replies_index') }}">Replies</a></h3>
+        <p>Inbound replies classified as positive, negative, opt-out, auto-reply or unknown. Open one to see the sender, intent, matching, evidence and any compliance decision.</p>
+      </article>
+      <article data-lc-component="guide-item">
+        <h3><a href="{{ request.url_for('follow_ups_index') }}">Follow-ups</a></h3>
+        <p>POPIA follow-up drafts created from positive replies. Check the source reply, message and consent evidence, edit the draft, then approve it for the Sender App.</p>
+      </article>
+      <article data-lc-component="guide-item">
+        <h3><a href="{{ request.url_for('replies_index') }}?filter=quarantined">Quarantine</a></h3>
+        <p>Replies that could not be matched to a sent message. Read-only at this stage: no automatic consent, suppression or message-state change is made.</p>
+      </article>
+      <article data-lc-component="guide-item">
+        <h3>Settings</h3>
+        <p>Workspace controls, grouped by job:</p>
+        <ul data-lc-component="guide-sublist">
+          <li><a href="{{ request.url_for('settings_workers') }}">Worker tokens and IP allowlist</a> — issue, rotate or revoke tenant Sender App tokens and restrict their egress addresses.</li>
+          <li><a href="{{ request.url_for('settings_guardrails') }}">Pacing guardrails</a> — messages per hour, daily cap and the tenant timezone used for the cap.</li>
+          <li><a href="{{ request.url_for('settings_dns') }}">DNS diagnostics</a> — read-only SPF, DKIM and DMARC checks, plus a warn or hold mode. Setup health, not inbox placement.</li>
+          <li><a href="{{ request.url_for('settings_unsubscribe') }}">Unsubscribe page</a> — public page display name, accent colour, same-origin logo path, intro text and POPIA link expiry.</li>
+          <li><a href="{{ request.url_for('settings_follow_ups') }}">Follow-up template</a> — the default template for new POPIA follow-up drafts; reset it to the neutral placeholder.</li>
+        </ul>
+      </article>
+      <article data-lc-component="guide-item">
+        <h3><a href="{{ request.url_for('sessions_page') }}">Sessions</a></h3>
+        <p>Your signed-in browsers and devices. Review recent sessions and sign out any you do not recognise.</p>
+      </article>
+    </div>
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="glossary">
+    <div data-lc-component="section-header">
+      <h2>Key ideas</h2>
+      <span data-lc-component="count">Glossary</span>
+    </div>
+    <dl data-lc-component="glossary">
+      <div data-lc-glossary-term="policy">
+        <dt>Compliance policy and strictness</dt>
+        <dd>A policy pins a compliance type and version — for example CAN-SPAM (United States) or POPIA (South Africa) — plus the sender wording a list sends under. Strictness is a fixed score set by the type; a higher number is stricter. A list may move only to an equal or stricter policy, never a looser one.</dd>
+      </div>
+      <div data-lc-glossary-term="do-not-mail">
+        <dt>Do not mail / never-mail</dt>
+        <dd>A permanent suppression for an email address or company. Opt-out replies, negative replies where applicable and the public unsubscribe page add rows automatically. Hard-bounce, complaint, manual, legal-hold and imported rows are not created automatically in this release: they exist in the suppression ledger data model, but there is no DSN or bounce/complaint webhook and no operator screen or import command for them yet. A permanent row is never lifted by a later reply.</dd>
+      </div>
+      <div data-lc-glossary-term="one-shot">
+        <dt>One-shot consent request vs outreach sequence</dt>
+        <dd>A one-shot policy such as POPIA allows one consent request per company before consent; a later positive reply with the right evidence can lift the post-send hold and record consent. Other policies, such as CAN-SPAM, use outreach sequences that stop on a reply or opt-out.</dd>
+      </div>
+      <div data-lc-glossary-term="states">
+        <dt>Message states</dt>
+        <dd><strong>Draft</strong> — written or waiting for approval. <strong>Approved</strong> — an operator approved it and it is ready for dispatch. <strong>Held</strong> — blocked by a compliance or sending rule and waiting for review. <strong>Pending review</strong> — needs an operator to review a recorded decision. <strong>Possibly sent</strong> — delivery was ambiguous; it is never retried automatically and appears in Review. <strong>Sent</strong> — the provider accepted it. <strong>Failed</strong> — a provider rejection with a recorded reason.</dd>
+      </div>
+      <div data-lc-glossary-term="sticky-mark">
+        <dt>Sticky mark</dt>
+        <dd>A classification such as POPIA that stays with a contact across lists. It cannot be cleared by moving or deleting lists, and a marked contact cannot be sent under a looser policy.</dd>
+      </div>
+      <div data-lc-glossary-term="unsubscribe">
+        <dt>Unsubscribe link</dt>
+        <dd>A per-recipient link included where the compliance type requires one. The public page confirms first and records the opt-out only when the recipient presses Unsubscribe. POPIA consent requests are reply-only and carry no link.</dd>
+      </div>
+      <div data-lc-glossary-term="quarantine">
+        <dt>Quarantine</dt>
+        <dd>A reply that could not be matched to a sent message. It is kept for operator review but does not change consent, suppression or message state automatically.</dd>
+      </div>
+    </dl>
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="limits">
+    <div data-lc-component="section-header">
+      <h2>Limits to know</h2>
+      <span data-lc-component="count">Operator notes</span>
+    </div>
+    <ul data-lc-component="guide-bullets">
+      <li><strong>Delivery reports are not bounce tracking.</strong> The Dashboard's failed deliveries come from recorded sender delivery reports &mdash; provider rejections and failed sends, including temporary and connection errors. They are not post-send bounce tracking: Larcombe does not classify post-send inbox bounces.</li>
+      <li><strong>No automatic bounce or complaint webhook.</strong> This release has no DSN or mailbox-provider bounce/complaint webhook, and no operator screen or import command for hard-bounce, complaint, manual or legal-hold suppressions. Replies and public unsubscribe actions are the automatic sources.</li>
+      <li><strong>Bounces reported outside Larcombe.</strong> If your provider reports a bounce to you directly, handle it with the provider. Larcombe records the sender's failed delivery report on the Dashboard and in Review, not post-send bounce classification.</li>
+      <li><strong>DNS health is setup health.</strong> The SPF, DKIM and DMARC score is a setup heuristic from read-only diagnostics, not inbox placement and not a deliverability guarantee.</li>
+    </ul>
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="first-send">
+    <div data-lc-component="section-header">
+      <h2>Your first send, step by step</h2>
+      <span data-lc-component="count">Checklist</span>
+    </div>
+    <ol data-lc-component="guide-steps">
+      <li><strong>Create a compliance policy.</strong> Choose CAN-SPAM or POPIA and fill in your legal name, postal address and opt-out wording. <a href="{{ request.url_for('policy_new') }}">Create a policy</a></li>
+      <li><strong>Create a list under that policy.</strong> A list groups the contacts you may email. <a href="{{ request.url_for('lists_index') }}">Go to lists</a></li>
+      <li><strong>Add contacts.</strong> Add them manually or import a CSV from the list's page. Use your own real contacts only in your live workspace. <a href="{{ request.url_for('contacts_index') }}">Go to contacts</a></li>
+      <li><strong>Create and preview a campaign.</strong> Write the subject and body, choose the list, and check a preview for each contact. Preview creates no messages or claims. <a href="{{ request.url_for('campaign_new') }}">Create a campaign</a></li>
+      <li><strong>Activate, approve and send.</strong> Activate the campaign to create draft messages, review and approve each one as an operator, and let the tenant Sender App deliver them. Confirm delivery in Review and watch the Dashboard.</li>
+      <li><strong>Handle replies and unsubscribes.</strong> Check Replies and Quarantine; approve suitable follow-up drafts in Follow-ups.</li>
+    </ol>
+    <div data-lc-component="form-actions">
+      <a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('home') }}?tour=1">Take the tour</a>
+      <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('home') }}">Back to dashboard</a>
+      <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('lists_index') }}">Open lists</a>
+    </div>
+  </section>
+</div>
+{% endblock %}

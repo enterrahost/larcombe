@@ -52,6 +52,7 @@
     --lc-color-focus: #1b6fb8;
     --lc-color-link: #235f8f;
     --lc-color-qr-bg: #ffffff;
+    --lc-color-overlay: rgba(16, 22, 26, 0.6);
 
     /* Type */
     --lc-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
@@ -130,6 +131,7 @@
       --lc-color-focus: #7cc0f2;
       --lc-color-link: #8fc9f5;
       --lc-color-qr-bg: #ffffff;
+      --lc-color-overlay: rgba(0, 0, 0, 0.7);
       --lc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
       --lc-shadow-md: 0 24px 48px -28px rgba(0, 0, 0, 0.75);
     }
@@ -1384,6 +1386,444 @@
     margin-top: calc(var(--lc-space-3) * -1);
   }
 
+  /* Dashboard, guide and first-run tour -------------------------------------- */
+  [data-lc-component="attention-list"] {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: var(--lc-space-3);
+  }
+
+  [data-lc-attention-row] {
+    display: grid;
+    gap: var(--lc-space-1);
+    padding: var(--lc-space-3) var(--lc-space-4);
+    border: 1px solid var(--lc-color-border);
+    border-radius: var(--lc-radius-sm);
+    background: var(--lc-color-bg);
+  }
+
+  [data-lc-attention-row] a {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--lc-space-2);
+    color: var(--lc-color-text);
+    font-weight: var(--lc-weight-semibold);
+    text-decoration: none;
+  }
+
+  [data-lc-attention-row] a:hover {
+    color: var(--lc-color-accent);
+    text-decoration: underline;
+  }
+
+  [data-lc-component="attention-empty"] {
+    margin: 0;
+    color: var(--lc-color-muted);
+  }
+
+  ol:where([data-lc-component="workflow-steps"]) {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: var(--lc-space-4);
+  }
+
+  [data-lc-workflow-step] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--lc-space-3);
+    min-width: 0;
+  }
+
+  [data-lc-workflow-step] > div {
+    min-width: 0;
+  }
+
+  [data-lc-component="workflow-number"] {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: var(--lc-radius-pill);
+    background: var(--lc-color-accent-soft);
+    color: var(--lc-color-accent);
+    font-size: var(--lc-text-xs);
+    font-weight: var(--lc-weight-semibold);
+  }
+
+  [data-lc-workflow-step] h3 {
+    margin: 0 0 var(--lc-space-1);
+    font-size: var(--lc-text-sm);
+  }
+
+  [data-lc-workflow-step] h3 a {
+    color: var(--lc-color-text);
+    text-decoration: none;
+  }
+
+  [data-lc-workflow-step] h3 a:hover {
+    color: var(--lc-color-accent);
+    text-decoration: underline;
+  }
+
+  [data-lc-workflow-step] p {
+    margin: 0;
+  }
+
+  ol:where([data-lc-component="checklist-steps"]) {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: var(--lc-space-3);
+  }
+
+  [data-lc-checklist-step] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--lc-space-3);
+    padding: var(--lc-space-3) var(--lc-space-4);
+    border: 1px solid var(--lc-color-border);
+    border-radius: var(--lc-radius-sm);
+    background: var(--lc-color-bg);
+  }
+
+  [data-lc-checklist-step] > div {
+    min-width: 0;
+  }
+
+  [data-lc-checklist-step][data-lc-done="true"] {
+    background: var(--lc-color-accent-soft);
+    border-color: var(--lc-color-accent-soft);
+  }
+
+  [data-lc-component="step-marker"] {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.65rem;
+    height: 1.65rem;
+    border: 1px solid var(--lc-color-border-strong);
+    border-radius: var(--lc-radius-pill);
+    background: var(--lc-color-surface);
+    color: var(--lc-color-muted);
+    font-size: var(--lc-text-xs);
+    font-weight: var(--lc-weight-semibold);
+  }
+
+  [data-lc-checklist-step][data-lc-done="true"] [data-lc-component="step-marker"] {
+    border-color: var(--lc-color-accent);
+    background: var(--lc-color-accent);
+    color: var(--lc-color-accent-contrast);
+  }
+
+  [data-lc-component="checklist-heading"] {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--lc-space-2);
+  }
+
+  [data-lc-component="checklist-heading"] h3 {
+    margin: 0;
+    font-size: var(--lc-text-sm);
+  }
+
+  [data-lc-checklist-step] p {
+    margin-top: var(--lc-space-1);
+  }
+
+  [data-lc-tour="metrics"] {
+    display: grid;
+    gap: var(--lc-space-4);
+  }
+
+  [data-lc-component="metric-grid"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    align-items: stretch;
+    gap: var(--lc-space-4);
+  }
+
+  [data-lc-component="metric-card"] {
+    display: grid;
+    align-content: start;
+    gap: var(--lc-space-1);
+    min-width: 0;
+    padding: var(--lc-space-4);
+    background: var(--lc-color-surface);
+    border: 1px solid var(--lc-color-border);
+    border-radius: var(--lc-radius-md);
+    box-shadow: var(--lc-shadow-sm);
+  }
+
+  [data-lc-component="metric-title"] {
+    margin: 0;
+    color: var(--lc-color-muted);
+    font-size: var(--lc-text-xs);
+    font-weight: var(--lc-weight-semibold);
+    letter-spacing: 0.08em;
+    line-height: 1.3;
+    text-transform: uppercase;
+  }
+
+  [data-lc-component="metric-title"] a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  [data-lc-component="metric-title"] a:hover {
+    color: var(--lc-color-accent);
+    text-decoration: underline;
+  }
+
+  [data-lc-component="metric-value"] {
+    margin: var(--lc-space-1) 0 0;
+    color: var(--lc-color-text);
+    font-size: clamp(1.55rem, 1.3rem + 0.9vw, 2.05rem);
+    font-weight: var(--lc-weight-bold);
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
+  }
+
+  [data-lc-component="metric-value"][data-lc-variant="status"] {
+    font-size: var(--lc-text-xl);
+    line-height: 1.25;
+    letter-spacing: 0;
+  }
+
+  [data-lc-component="metric-sub"] {
+    margin: 0;
+    color: var(--lc-color-muted);
+    font-size: var(--lc-text-sm);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  [data-lc-component="metric-hint"] {
+    margin: 0;
+    color: var(--lc-color-muted);
+    font-size: var(--lc-text-xs);
+    line-height: 1.4;
+  }
+
+  [data-lc-component="metric-card"] [data-lc-component="badge"] {
+    white-space: normal;
+  }
+
+  [data-lc-component="guide-bullets"] {
+    margin: 0;
+    padding-left: 1.25rem;
+    display: grid;
+    gap: var(--lc-space-2);
+    line-height: var(--lc-leading-relaxed);
+  }
+
+  [data-lc-component="guide-bullets"] li::marker {
+    color: var(--lc-color-accent);
+  }
+
+  [data-lc-component="guide-grid"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    align-items: start;
+    gap: var(--lc-space-4);
+  }
+
+  [data-lc-component="guide-item"] {
+    display: grid;
+    align-content: start;
+    gap: var(--lc-space-2);
+    min-width: 0;
+    padding: var(--lc-space-4);
+    border: 1px solid var(--lc-color-border);
+    border-radius: var(--lc-radius-md);
+    background: var(--lc-color-bg);
+  }
+
+  [data-lc-component="guide-item"] h3 {
+    margin: 0;
+    font-size: var(--lc-text-base);
+  }
+
+  [data-lc-component="guide-item"] h3 a {
+    color: var(--lc-color-text);
+    text-decoration: none;
+  }
+
+  [data-lc-component="guide-item"] h3 a:hover {
+    color: var(--lc-color-accent);
+    text-decoration: underline;
+  }
+
+  [data-lc-component="guide-item"] p {
+    margin: 0;
+    color: var(--lc-color-muted);
+    font-size: var(--lc-text-sm);
+    line-height: 1.5;
+  }
+
+  [data-lc-component="guide-sublist"] {
+    margin: 0;
+    padding-left: 1.1rem;
+    display: grid;
+    gap: var(--lc-space-1);
+    color: var(--lc-color-muted);
+    font-size: var(--lc-text-sm);
+    line-height: 1.5;
+  }
+
+  [data-lc-component="guide-sublist"] a {
+    color: var(--lc-color-link);
+  }
+
+  [data-lc-component="glossary"] {
+    margin: 0;
+    display: grid;
+    gap: var(--lc-space-4);
+  }
+
+  [data-lc-component="glossary"] > div {
+    display: grid;
+    gap: var(--lc-space-1);
+    padding-bottom: var(--lc-space-4);
+    border-bottom: 1px solid var(--lc-color-border);
+  }
+
+  [data-lc-component="glossary"] > div:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  [data-lc-component="glossary"] dt {
+    color: var(--lc-color-text);
+    font-size: var(--lc-text-base);
+    font-weight: var(--lc-weight-semibold);
+  }
+
+  [data-lc-component="glossary"] dd {
+    margin: 0;
+    color: var(--lc-color-muted);
+    line-height: var(--lc-leading-relaxed);
+  }
+
+  [data-lc-component="glossary"] dd strong {
+    color: var(--lc-color-text);
+    font-weight: var(--lc-weight-semibold);
+  }
+
+  ol:where([data-lc-component="guide-steps"]) {
+    margin: 0;
+    padding-left: 1.25rem;
+    display: grid;
+    gap: var(--lc-space-3);
+    line-height: var(--lc-leading-relaxed);
+  }
+
+  [data-lc-component="guide-steps"] li::marker {
+    color: var(--lc-color-accent);
+    font-weight: var(--lc-weight-semibold);
+  }
+
+  /* First-run tour overlay. The overlay wrapper is untransformed so the
+     highlighted target (z 60) paints above the backdrop (z 50) and below the
+     dialog (z 70), while remaining inside the page's normal flow. */
+  /* The open overlay is a non-interactive layer box only so it has a real
+     bounding box (and an accessible visibility state) without creating a
+     stacking context: the backdrop and dialog keep their own z-indexes above
+     the highlighted page target. */
+  [data-lc-tour-overlay]:not([hidden]) {
+    position: absolute;
+    inset: 0;
+    z-index: auto;
+    pointer-events: none;
+  }
+
+  [data-lc-tour-overlay]:not([hidden]) [data-lc-tour-backdrop],
+  [data-lc-tour-overlay]:not([hidden]) [data-lc-tour-dialog] {
+    pointer-events: auto;
+  }
+
+  [data-lc-tour-backdrop] {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: var(--lc-color-overlay);
+  }
+
+  [data-lc-tour-dialog] {
+    position: fixed;
+    right: clamp(1rem, 3vw, 2rem);
+    bottom: clamp(1rem, 3vh, 2rem);
+    z-index: 70;
+    width: min(24rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    display: grid;
+    gap: var(--lc-space-3);
+    padding: var(--lc-space-5);
+    background: var(--lc-color-surface);
+    color: var(--lc-color-text);
+    border: 1px solid var(--lc-color-border-strong);
+    border-radius: var(--lc-radius-lg);
+    box-shadow: var(--lc-shadow-md);
+  }
+
+  [data-lc-tour-dialog]:focus-visible {
+    outline: 2px solid var(--lc-color-focus);
+    outline-offset: 3px;
+  }
+
+  [data-lc-tour-dialog] h2 {
+    margin: 0;
+    font-size: var(--lc-text-xl);
+    line-height: var(--lc-leading-tight);
+  }
+
+  [data-lc-tour-dialog] p {
+    margin: 0;
+    line-height: var(--lc-leading-relaxed);
+  }
+
+  [data-lc-tour-progress] {
+    margin: 0;
+    color: var(--lc-color-accent);
+    font-size: var(--lc-text-sm);
+    font-weight: var(--lc-weight-semibold);
+    letter-spacing: 0.01em;
+  }
+
+  [data-lc-tour-actions] {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--lc-space-2);
+    margin-top: var(--lc-space-2);
+  }
+
+  [data-lc-tour-spacer] {
+    flex: 1 1 auto;
+  }
+
+  .lc-tour-highlight {
+    position: relative;
+    z-index: 60;
+    outline: 3px solid var(--lc-color-focus);
+    outline-offset: 4px;
+    border-radius: var(--lc-radius-md);
+    box-shadow: 0 0 0 6px var(--lc-color-bg);
+  }
+
   @media (max-width: 48rem) {
     [data-lc-component="auth-shell"] {
       padding-top: clamp(0.85rem, 2.5vh, 1.5rem);
@@ -1449,6 +1889,55 @@
 
     [data-lc-component="qr-panel"] {
       justify-content: center;
+    }
+  }
+
+  @media (max-width: 48rem) {
+    [data-lc-tour-dialog] {
+      right: var(--lc-space-4);
+      bottom: var(--lc-space-4);
+    }
+
+    [data-lc-component="guide-grid"] {
+      grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    }
+  }
+
+  @media (max-width: 36rem) {
+    [data-lc-component="metric-grid"] {
+      grid-template-columns: 1fr;
+    }
+
+    [data-lc-component="guide-grid"] {
+      grid-template-columns: 1fr;
+    }
+
+    [data-lc-component="page"] {
+      gap: var(--lc-space-4);
+    }
+
+    [data-lc-tour-dialog] {
+      left: var(--lc-space-3);
+      right: var(--lc-space-3);
+      bottom: var(--lc-space-3);
+      width: auto;
+      max-height: calc(100vh - 1.5rem);
+      max-height: calc(100dvh - 1.5rem);
+      padding: var(--lc-space-4);
+      border-radius: var(--lc-radius-lg);
+    }
+
+    [data-lc-tour-dialog] h2 {
+      font-size: var(--lc-text-lg);
+    }
+
+    [data-lc-tour-actions] {
+      gap: var(--lc-space-2);
+    }
+
+    [data-lc-attention-row],
+    [data-lc-checklist-step] {
+      padding: var(--lc-space-3);
     }
   }
 

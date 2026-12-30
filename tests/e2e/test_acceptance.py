@@ -97,7 +97,7 @@ POPIA_TEMPLATE = {
 }
 
 TOKEN_RE = re.compile(r"/u/(v1\.[A-Za-z0-9_-]+)")
-SESSIONS_PATTERN = re.compile(r"/account/sessions(?:\?.*)?$")
+DASHBOARD_PATTERN = re.compile(r"/$")
 
 
 class _RealClock:
@@ -1322,8 +1322,9 @@ def test_acceptance_d_auth_ip_allowlist_and_public_exposure(live_app) -> None:
                 sign_out()
                 page.fill("#login-email", email)
                 page.locator('[data-lc-action="passkey-login"]').click()
-                page.wait_for_url(SESSIONS_PATTERN, timeout=20000)
-                assert page.url == f"{live_app.origin}/account/sessions"
+                page.wait_for_url(DASHBOARD_PATTERN, timeout=20000)
+                assert page.url == f"{live_app.origin}/"
+                assert page.locator("h1").inner_text().strip() == "Dashboard"
 
                 cookies = {
                     cookie["name"]: cookie["value"] for cookie in context.cookies()

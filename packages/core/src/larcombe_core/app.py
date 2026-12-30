@@ -1174,7 +1174,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return _redirect(request, "/login")
         if auth.enrolment_pending:
             return _redirect(request, "/auth/totp/setup")
-        return _redirect(request, "/account/sessions")
+        from larcombe_core.dashboard import build_dashboard
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            tenant = db.get(Tenant, auth.tenant_id)
+            dashboard = build_dashboard(
+                repo,
+                tenant,
+                now=clock.now(),
+                settings=request.app.state.settings,
+                dns_resolver=getattr(request.app.state, "dns_resolver", None),
+            )
+        return _render(
+            request,
+            "dashboard.html",
+            auth=auth,
+            page_title="Dashboard",
+            dashboard=dashboard,
+            quarantine_count=dashboard["replies"]["quarantined"],
+        )
+
+    @app.get("/guide", name="guide_page")
+    def guide_page(request: Request, auth: AuthContext = Depends(require_auth)):
+        return _render(
+            request,
+            "guide.html",
+            auth=auth,
+            page_title="Guide",
+        )
 
     @app.get("/login", name="login")
     def login_page(request: Request, auth: AuthContext | None = Depends(optional_auth)):

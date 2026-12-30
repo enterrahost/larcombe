@@ -1,0 +1,278 @@
+{% extends "base.html" %}
+{% set audience = dashboard.audience %}
+{% set suppression = dashboard.suppression %}
+{% set campaigns = dashboard.campaigns %}
+{% set messages = dashboard.messages %}
+{% set replies = dashboard.replies %}
+{% set failures = dashboard.delivery_failures %}
+{% set pacing = dashboard.pacing %}
+{% set dns = dashboard.dns %}
+{% set dns_errors = (dns.result.errors|default([])) if dns.result else [] %}
+{% set possibly_sent = messages.possibly_sent|default(0) %}
+{% set quarantined = replies.quarantined|default(0) %}
+{% set failed = messages.failed|default(0) %}
+{% set held = messages.held|default(0) %}
+{% set pending_review = messages.pending_review|default(0) %}
+{% set draft_messages = messages.draft|default(0) %}
+{% set attention_total = possibly_sent + quarantined + failed + held + pending_review + draft_messages %}
+{% set gs_policy = 1 if (audience.policies|default(0)) > 0 else 0 %}
+{% set gs_list = 1 if (audience.lists|default(0)) > 0 else 0 %}
+{% set gs_contacts = 1 if (audience.contacts|default(0)) > 0 else 0 %}
+{% set gs_campaign = 1 if (campaigns.total|default(0)) > 0 else 0 %}
+{% set gs_sent = 1 if ((messages.sent|default(0)) > 0 or (messages.replied|default(0)) > 0) else 0 %}
+{% set gs_done = gs_policy + gs_list + gs_contacts + gs_campaign + gs_sent %}
+{% block title %}Dashboard · Larcombe{% endblock %}
+{% block page_id %}dashboard{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header" data-lc-tour="intro">
+    <p data-lc-component="eyebrow">Home</p>
+    <div data-lc-component="section-header">
+      <h1 data-lc-component="heading" data-lc-level="1">Dashboard</h1>
+      <div data-lc-component="actions">
+        <button type="button" data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" data-lc-action="start-tour">Take the tour</button>
+        <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('guide_page') }}">Open the guide</a>
+      </div>
+    </div>
+    <p data-lc-component="muted">Welcome back{% if user_display_name %}, {{ user_display_name }}{% endif %}. Here is what needs attention and how your outreach is doing.</p>
+  </header>
+
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="attention">
+    <div data-lc-component="section-header">
+      <h2>Needs attention</h2>
+      {% if attention_total %}<span data-lc-component="badge" data-lc-variant="warning">{{ attention_total }} waiting</span>{% else %}<span data-lc-component="badge" data-lc-variant="success">All clear</span>{% endif %}
+    </div>
+    {% if attention_total %}
+    <ul data-lc-component="attention-list">
+      {% if possibly_sent %}
+      <li data-lc-attention-row="possibly_sent">
+        <a href="{{ request.url_for('review_index') }}?state=possibly_sent">Possibly sent messages <span data-lc-component="badge" data-lc-variant="warning">{{ possibly_sent }}</span></a>
+        <p data-lc-component="hint">Delivery was not confirmed. Review them in the queue; they are never retried automatically.</p>
+      </li>
+      {% endif %}
+      {% if quarantined %}
+      <li data-lc-attention-row="quarantined">
+        <a href="{{ request.url_for('replies_index') }}?filter=quarantined">Quarantined replies <span data-lc-component="badge" data-lc-variant="warning">{{ quarantined }}</span></a>
+        <p data-lc-component="hint">Unmatched or non-replyable. Review them; no consent or suppression was applied automatically.</p>
+      </li>
+      {% endif %}
+      {% if failed %}
+      <li data-lc-attention-row="failed">
+        <a href="{{ request.url_for('review_index') }}?state=failed">Failed deliveries <span data-lc-component="badge" data-lc-variant="danger">{{ failed }}</span></a>
+        <p data-lc-component="hint">Provider rejections recorded in delivery reports. Review the reason before deciding what to do next.</p>
+      </li>
+      {% endif %}
+      {% if held %}
+      <li data-lc-attention-row="held">
+        <a href="{{ request.url_for('review_index') }}?state=held">Held messages <span data-lc-component="badge" data-lc-variant="warning">{{ held }}</span></a>
+        <p data-lc-component="hint">Blocked by a compliance or sending condition. Open the message to read the explanation and citations.</p>
+      </li>
+      {% endif %}
+      {% if pending_review %}
+      <li data-lc-attention-row="pending_review">
+        <a href="{{ request.url_for('review_index') }}?state=pending_review">Messages pending review <span data-lc-component="badge" data-lc-variant="warning">{{ pending_review }}</span></a>
+        <p data-lc-component="hint">Waiting for an operator to review the recorded decision before anything can be approved.</p>
+      </li>
+      {% endif %}
+      {% if draft_messages %}
+      <li data-lc-attention-row="draft_messages">
+        <a href="{{ request.url_for('campaigns_index') }}">Draft messages awaiting approval <span data-lc-component="badge" data-lc-variant="warning">{{ draft_messages }}</span></a>
+        <p data-lc-component="hint">Open the campaign to review each message. Nothing sends without explicit operator approval.</p>
+      </li>
+      {% endif %}
+    </ul>
+    {% else %}
+    <p data-lc-component="attention-empty">Nothing needs attention right now.</p>
+    {% endif %}
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="workflow">
+    <div data-lc-component="section-header">
+      <h2>How it works</h2>
+      <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('guide_page') }}">Read the guide</a>
+    </div>
+    <ol data-lc-component="workflow-steps">
+      <li data-lc-workflow-step="policies">
+        <span data-lc-component="workflow-number" aria-hidden="true">1</span>
+        <div>
+          <h3><a href="{{ request.url_for('policies_index') }}">Policies</a></h3>
+          <p data-lc-component="hint">Set the rules and sender wording your lists send under.</p>
+        </div>
+      </li>
+      <li data-lc-workflow-step="audience">
+        <span data-lc-component="workflow-number" aria-hidden="true">2</span>
+        <div>
+          <h3><a href="{{ request.url_for('lists_index') }}">Lists &amp; Contacts</a></h3>
+          <p data-lc-component="hint">Choose who may be contacted; import contacts or add them.</p>
+        </div>
+      </li>
+      <li data-lc-workflow-step="campaigns">
+        <span data-lc-component="workflow-number" aria-hidden="true">3</span>
+        <div>
+          <h3><a href="{{ request.url_for('campaigns_index') }}">Campaigns</a></h3>
+          <p data-lc-component="hint">Write the subject and body, choose a list, and preview each letter.</p>
+        </div>
+      </li>
+      <li data-lc-workflow-step="review">
+        <span data-lc-component="workflow-number" aria-hidden="true">4</span>
+        <div>
+          <h3><a href="{{ request.url_for('campaigns_index') }}">Approve messages</a></h3>
+          <p data-lc-component="hint">Open a campaign to preview each letter and approve it as an operator. Review is the read-only queue for held or ambiguous items.</p>
+        </div>
+      </li>
+      <li data-lc-workflow-step="replies">
+        <span data-lc-component="workflow-number" aria-hidden="true">5</span>
+        <div>
+          <h3><a href="{{ request.url_for('replies_index') }}">Replies &amp; follow-ups</a></h3>
+          <p data-lc-component="hint">Replies and unsubscribes stop or continue sequences; follow-ups wait for review.</p>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  {% if gs_done < 5 %}
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="checklist">
+    <div data-lc-component="section-header">
+      <h2>Getting started</h2>
+      <span data-lc-component="count">{{ gs_done }} of 5 done</span>
+    </div>
+    <p data-lc-component="hint">Five quick steps to your first approved send. You can leave any step and come back to this checklist on the dashboard.</p>
+    <ol data-lc-component="checklist-steps">
+      <li data-lc-checklist-step="policy" data-lc-done="{{ 'true' if gs_policy else 'false' }}">
+        <span data-lc-component="step-marker" aria-hidden="true">{{ '✓' if gs_policy else '1' }}</span>
+        <div>
+          <div data-lc-component="checklist-heading">
+            <h3>Create a compliance policy</h3>
+            {% if gs_policy %}<span data-lc-component="badge" data-lc-variant="success">Done</span>{% endif %}
+          </div>
+          <p data-lc-component="hint">Choose CAN-SPAM or POPIA and add your sender wording. <a href="{{ request.url_for('policy_new') }}">Create a policy</a></p>
+        </div>
+      </li>
+      <li data-lc-checklist-step="list" data-lc-done="{{ 'true' if gs_list else 'false' }}">
+        <span data-lc-component="step-marker" aria-hidden="true">{{ '✓' if gs_list else '2' }}</span>
+        <div>
+          <div data-lc-component="checklist-heading">
+            <h3>Create a list</h3>
+            {% if gs_list %}<span data-lc-component="badge" data-lc-variant="success">Done</span>{% endif %}
+          </div>
+          <p data-lc-component="hint">A list groups the contacts you may email under one policy. <a href="{{ request.url_for('lists_index') }}">Go to lists</a></p>
+        </div>
+      </li>
+      <li data-lc-checklist-step="contacts" data-lc-done="{{ 'true' if gs_contacts else 'false' }}">
+        <span data-lc-component="step-marker" aria-hidden="true">{{ '✓' if gs_contacts else '3' }}</span>
+        <div>
+          <div data-lc-component="checklist-heading">
+            <h3>Add contacts</h3>
+            {% if gs_contacts %}<span data-lc-component="badge" data-lc-variant="success">Done</span>{% endif %}
+          </div>
+          <p data-lc-component="hint">Add contacts one at a time, or import a CSV from a list's page. <a href="{{ request.url_for('contacts_index') }}">Go to contacts</a></p>
+        </div>
+      </li>
+      <li data-lc-checklist-step="campaign" data-lc-done="{{ 'true' if gs_campaign else 'false' }}">
+        <span data-lc-component="step-marker" aria-hidden="true">{{ '✓' if gs_campaign else '4' }}</span>
+        <div>
+          <div data-lc-component="checklist-heading">
+            <h3>Create a campaign</h3>
+            {% if gs_campaign %}<span data-lc-component="badge" data-lc-variant="success">Done</span>{% endif %}
+          </div>
+          <p data-lc-component="hint">Write the subject and body, choose a list, and preview each recipient's letter. <a href="{{ request.url_for('campaign_new') }}">Create a campaign</a></p>
+        </div>
+      </li>
+      <li data-lc-checklist-step="first-send" data-lc-done="{{ 'true' if gs_sent else 'false' }}">
+        <span data-lc-component="step-marker" aria-hidden="true">{{ '✓' if gs_sent else '5' }}</span>
+        <div>
+          <div data-lc-component="checklist-heading">
+            <h3>Approve and send your first message</h3>
+            {% if gs_sent %}<span data-lc-component="badge" data-lc-variant="success">Done</span>{% endif %}
+          </div>
+          <p data-lc-component="hint">Activate a campaign, approve a message as an operator, and let the tenant Sender App deliver it. <a href="{{ request.url_for('campaigns_index') }}">Open campaigns</a></p>
+        </div>
+      </li>
+    </ol>
+  </section>
+  {% endif %}
+
+  <section data-lc-tour="metrics" aria-labelledby="dashboard-metrics-heading">
+    <div data-lc-component="section-header">
+      <h2 id="dashboard-metrics-heading">At a glance</h2>
+      <span data-lc-component="count">Live workspace totals</span>
+    </div>
+    <div data-lc-component="metric-grid">
+      <article data-lc-component="metric-card" data-lc-metric="lists">
+        <h3 data-lc-component="metric-title"><a href="{{ request.url_for('lists_index') }}">Lists</a></h3>
+        <p data-lc-component="metric-value">{{ audience.lists|default(0) }}</p>
+        <p data-lc-component="metric-sub">{{ audience.list_memberships|default(0) }} memberships &middot; {{ audience.contacts|default(0) }} contacts</p>
+      </article>
+      <article data-lc-component="metric-card" data-lc-metric="active-contacts">
+        <h3 data-lc-component="metric-title"><a href="{{ request.url_for('contacts_index') }}">Active contacts</a></h3>
+        <p data-lc-component="metric-value">{{ audience.contacts_active|default(0) }}</p>
+        <p data-lc-component="metric-sub">{{ audience.contacts_suppressed|default(0) }} do not mail of {{ audience.contacts|default(0) }} total</p>
+      </article>
+      <article data-lc-component="metric-card" data-lc-metric="do-not-mail">
+        <h3 data-lc-component="metric-title">Do not mail</h3>
+        <p data-lc-component="metric-value">{{ suppression.unique_recipients|default(0) }}</p>
+        <p data-lc-component="metric-sub">{{ suppression.email_addresses|default(0) }} addresses &middot; {{ suppression.companies|default(0) }} companies &middot; {{ suppression.rules|default(0) }} rules</p>
+        <p data-lc-component="metric-hint">Opt-outs, bounces, complaints, manual, legal and imported rules.</p>
+      </article>
+      <article data-lc-component="metric-card" data-lc-metric="active-campaigns">
+        <h3 data-lc-component="metric-title"><a href="{{ request.url_for('campaigns_index') }}">Active campaigns</a></h3>
+        <p data-lc-component="metric-value">{{ campaigns.active|default(0) }}</p>
+        <p data-lc-component="metric-sub">{{ campaigns.draft|default(0) }} drafts &middot; {{ campaigns.total|default(0) }} total</p>
+      </article>
+      <article data-lc-component="metric-card" data-lc-metric="sending-pace">
+        <h3 data-lc-component="metric-title"><a href="{{ request.url_for('settings_guardrails') }}">Sending pace</a></h3>
+        <p data-lc-component="metric-value">{{ pacing.per_hour|default('—') }}/hour</p>
+        <p data-lc-component="metric-sub">Daily cap {{ pacing.daily_cap|default('—') }} &middot; {{ pacing.timezone|default('—') }}</p>
+      </article>
+      <article data-lc-component="metric-card" data-lc-metric="delivery-rate">
+        <h3 data-lc-component="metric-title"><a href="{{ request.url_for('review_index') }}">Delivery rate (last 30 days)</a></h3>
+        <p data-lc-component="metric-value">
+          {%- set dr = messages.delivery_rate_30d -%}
+          {%- if dr is not none -%}
+            {%- set pct = (dr * 100) if dr <= 1 else dr -%}
+            {{ pct|round|int }}%
+          {%- else -%}
+            &mdash;
+          {%- endif -%}
+        </p>
+        <p data-lc-component="metric-sub">{{ messages.sent_30d|default(0) }} sent &middot; {{ messages.failed_30d|default(0) }} failed</p>
+      </article>
+      <article data-lc-component="metric-card" data-lc-metric="failed-deliveries">
+        <h3 data-lc-component="metric-title"><a href="{{ request.url_for('review_index') }}?state=failed">Failed deliveries</a></h3>
+        <p data-lc-component="metric-value">{{ failures.total|default(0) }}</p>
+        <p data-lc-component="metric-sub">By cause: recipient {{ failures.categories.recipient_rejected|default(0) }} &middot; auth/sender {{ (failures.categories.sender_rejected|default(0)) + (failures.categories.connection_auth|default(0)) }} &middot; content/data {{ (failures.categories.data_rejected|default(0)) + (failures.categories.temporary|default(0)) }} &middot; other {{ failures.categories.other|default(0) }}</p>
+        <p data-lc-component="metric-hint">From recorded delivery reports; includes temporary/connection errors, not post-send bounce tracking.</p>
+      </article>
+      <article data-lc-component="metric-card" data-lc-metric="unsubscribes">
+        <h3 data-lc-component="metric-title">Unsubscribes</h3>
+        <p data-lc-component="metric-value">{{ suppression.opt_outs|default(0) }}</p>
+        <p data-lc-component="metric-sub">Permanent opt-outs</p>
+        <p data-lc-component="metric-hint">Reply and unsubscribe-page opt-outs</p>
+      </article>
+      <article data-lc-component="metric-card" data-lc-metric="positive-replies">
+        <h3 data-lc-component="metric-title"><a href="{{ request.url_for('replies_index') }}?intent=positive">Positive replies</a></h3>
+        <p data-lc-component="metric-value">{{ replies.positive|default(0) }}</p>
+        <p data-lc-component="metric-sub">{{ replies.positive_30d|default(0) }} in the last 30 days</p>
+      </article>
+      <article data-lc-component="metric-card" data-lc-metric="dns-health">
+        <h3 data-lc-component="metric-title"><a href="{{ request.url_for('settings_dns') }}">DNS health</a></h3>
+        {% if dns.configured and not dns_errors and dns.scores %}
+          {% set st = dns.scores.overall.status|default('')|string|lower %}
+          {% set status_variant = 'success' if st == 'ok' else ('warning' if st == 'warn' else ('danger' if st == 'fail' else 'info')) %}
+          {% set status_label = 'Good' if st == 'ok' else ('Warning' if st == 'warn' else ('Needs attention' if st == 'fail' else (dns.scores.overall.status|default('Checked')|replace('_', ' ')|capitalize))) %}
+          <p data-lc-component="metric-value">{{ dns.scores.overall.score|default('—') }}/100</p>
+          <p data-lc-component="metric-sub"><span data-lc-component="badge" data-lc-variant="{{ status_variant }}">{{ status_label }}</span></p>
+          <p data-lc-component="metric-sub">SPF {{ dns.scores.spf.score|default('—') }} &middot; DKIM {{ dns.scores.dkim.score|default('—') }} &middot; DMARC {{ dns.scores.dmarc.score|default('—') }}</p>
+        {% elif not dns.configured %}
+          <p data-lc-component="metric-value" data-lc-variant="status">Not set up</p>
+          <p data-lc-component="metric-sub">Configure DNS</p>
+        {% else %}
+          <p data-lc-component="metric-value" data-lc-variant="status">Unavailable</p>
+          <p data-lc-component="metric-sub">Open DNS diagnostics</p>
+        {% endif %}
+        <p data-lc-component="metric-hint">Setup health, not inbox placement.</p>
+      </article>
+    </div>
+  </section>
+</div>
+{% endblock %}

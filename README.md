@@ -209,7 +209,10 @@ uv run uvicorn larcombe_core.app:create_app --factory --host 127.0.0.1 --port 80
 
 Use the portal to create the sending legal entity's policy (CAN-SPAM or
 POPIA), a list, contacts and a campaign. This release seeds no policy and
-cannot authorise a send without one.
+cannot authorise a send without one. Signing in opens the **Dashboard** with
+the workflow, a getting-started checklist, delivery and reply totals and DNS
+setup health; **Guide** in the account bar (or `/guide`) explains every page
+and key term, and a short first-visit tour walks through the main areas.
 
 ### 4. Optional test-database helpers
 
