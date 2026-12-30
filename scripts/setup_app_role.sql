@@ -80,6 +80,14 @@ ALTER ROLE larcombe_audit WITH LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATERO
     PASSWORD :'audit_password';
 ALTER ROLE larcombe_backup WITH LOGIN NOSUPERUSER CREATEDB BYPASSRLS NOCREATEROLE
     PASSWORD :'backup_password';
+-- Remove legacy default privileges that auto-granted broad table/sequence
+-- rights to larcombe_app on objects created later by the owner. G7 uses
+-- explicit per-table grants (migrations and the grants below); keep the
+-- owner's default ACLs empty so new objects start with no runtime grant.
+ALTER DEFAULT PRIVILEGES FOR ROLE larcombe IN SCHEMA public
+    REVOKE ALL ON TABLES FROM larcombe_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE larcombe IN SCHEMA public
+    REVOKE ALL ON SEQUENCES FROM larcombe_app;
 -- The backup role needs read-all for pg_dump; the audit role deliberately
 -- does NOT (its read scope is the explicit SELECT list below). Revoke any
 -- earlier membership from larcombe_audit so a rerun tightens an existing

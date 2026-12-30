@@ -885,12 +885,17 @@ Larcombe is mounted at a configurable root path (`ROOT_PATH`, e.g.
 `/larcombe`). All locations below are shown relative to that root; the
 public URLs remain `https://<canonical-host><ROOT>/u/<token>` and the
 application sees the stripped `/u/<token>`. nginx must strip `<ROOT>` before
-forwarding: `/u/` proxies to upstream `/u/...`, `/static/` proxies to
-`/static/...`, and the portal (`/`), `/api/v1/` and `/healthz` locations
-likewise map to their unprefixed paths, with `X-Forwarded-Prefix <ROOT>`
-passed for URL generation. Passing `<ROOT>/u/...` unchanged is incorrect:
-the app's middleware IP-allowlist exemption and its routes are keyed on
-`/u/...`, so public traffic would be treated as admin-only portal traffic.
+forwarding for `/u/`, the portal (`/`), `/api/v1/` and `/healthz`, with
+`X-Forwarded-Prefix <ROOT>` passed for URL generation. Passing
+`<ROOT>/u/...` unchanged is incorrect: the app's middleware IP-allowlist
+exemption and its routes are keyed on `/u/...`, so public traffic would be
+treated as admin-only portal traffic. The one exception is
+`^~ <ROOT>/static/`: it preserves the `<ROOT>` prefix because the app's
+`StaticFiles` mount at `/static` under URL `root_path` only matches when the
+raw upstream path includes the prefix (host smoke: a stripped `/static/...`
+returns the app's 404, while the prefixed path returns 200 for an
+admin/loopback client). PortalMiddleware checks the raw path, and the
+static location is admin/loopback-only, so this does not widen access.
 
 Required Larcombe-only locations:
 
@@ -920,9 +925,10 @@ Required Larcombe-only locations:
    read-only app assets for the authenticated portal (CSS/JS), not for the
    public unsubscribe page. `allow <admin CIDRs>; allow 127.0.0.1; allow ::1;
    deny all;`, no directory listing, no repository/secrets exposure. Proxy
-   with `<ROOT>` stripped so upstream sees `/static/...` (not the prefixed
-   path); the app's middleware exemption and `StaticFiles` mount are
-   `/static/`.
+   with the `<ROOT>` prefix preserved (`proxy_pass http://127.0.0.1:8000;`)
+   so the `StaticFiles` mount under `root_path` matches; the location's
+   admin/loopback allowlist is the access gate, and `/static/` is never
+   public in G7.
 3. **`= <ROOT>/healthz` — admin/loopback-only minimal health response.**
    Only the health endpoint; it must not include version, configuration,
    database or credential detail beyond the existing minimal response.
@@ -1506,10 +1512,11 @@ G7 adds a security matrix test suite and CI checks:
    denied to anonymous/non-admin clients; `/api/v1/` reachable only from an
    allowlisted admin/worker/loopback address (not from a random public
    address); portal denied from non-allowed IP; headers preserved. nginx
-   proxies `/u/` and `/static/` to upstream `/u/...` and `/static/...` with
-   the `<ROOT>` prefix stripped (the portal, API and health locations
-   likewise strip it); a prefixed upstream path fails the app's `/u/`
-   allowlist exemption. The `/u/` location-level header block preserves the
+   proxies `/u/`, portal, `/api/v1/` and `/healthz` with the `<ROOT>` prefix
+   stripped; `^~ <ROOT>/static/` preserves the prefix for the StaticFiles
+   mount and is admin/loopback-only (a prefixed `/u/` path fails the app's
+   `/u/` allowlist exemption; a stripped `/static/` path returns 404).
+   The `/u/` location-level header block preserves the
    HTML CSP/no-referrer/no-store/robots/nosniff/frame-deny values; check the
    known residual that non-HTML `/u/` responses (theme CSS, rate-limited
    responses) receive that HTML CSP rather than the app's narrower
@@ -1675,8 +1682,9 @@ Manual host checkpoint (record commands/results, no secrets in log):
 - nginx: admin portal works from allowed IPs, denied from non-allowed;
   public `/u/` works without admin allowlist (upstream sees `/u/...`, not
   `<ROOT>/u/...`) and renders its styles without `/static/`; `/static/` and
-  `/healthz` are denied to anonymous clients (static upstream sees
-  `/static/...`); `/static/` works for an allowlisted admin;
+  `/healthz` are denied to anonymous clients (static preserves the `<ROOT>`
+  prefix upstream because the StaticFiles mount needs it); `/static/` works
+  for an allowlisted admin;
   worker API reachable from an allowlisted tenant Sender App/loopback but
   denied from a random public address; `/u/` headers
   exactly app CSP/no-referrer/no-store/robots; co-hosted sites unaffected;
@@ -1733,10 +1741,11 @@ Decisions frozen here:
    worker egress CIDRs; admin portal allowlist at nginx + app; no 443
    closure; real-IP handling; no global config changes/restarts; co-hosted
    safety. Public `/u/` assets are served under `/u/`, not `/static/`.
-   `/u/` and `/static/` proxy_pass strip the `<ROOT>` prefix (upstream
-   `/u/...`, `/static/...`; portal/API/health likewise strip it) and the
-   `/u/` location-level header block preserves the HTML CSP/no-referrer/
-   no-store/robots/nosniff/frame-deny values.
+   `/u/`, portal, `/api/v1/` and `/healthz` proxy_pass strip the `<ROOT>`
+   prefix (upstream `/u/...`, etc.); `^~ <ROOT>/static/` preserves it for
+   the StaticFiles mount and is admin/loopback-only (a stripped static path
+   returns 404). The `/u/` location-level header block preserves the HTML
+   CSP/no-referrer/no-store/robots/nosniff/frame-deny values.
 6. Public-safe SECURITY/runbook and security matrix; no real secrets in tests
    or docs.
 7. `larcombe audit anchor` and `export` are keyless; `init` and `verify`

@@ -74,9 +74,12 @@ location ^~ /larcombe/u/ {
     error_page 502 503 504 =503 /larcombe-maintenance.html;
 }
 
-# 2. Authenticated portal static assets: admin/loopback only. Strip the
-#    /larcombe prefix so upstream sees /static/...; PortalMiddleware exempts
-#    /static/ by raw path, and the app's StaticFiles mount is /static.
+# 2. Authenticated portal static assets: admin/loopback only. Preserve the
+#    /larcombe prefix: the StaticFiles mount is /static under the app's
+#    root_path (/larcombe) and only matches when the raw path includes the
+#    prefix; stripping it returns the app's 404. PortalMiddleware checks the
+#    raw path, so preserved-prefix static requests still pass the admin IP
+#    allowlist (loopback/admin only) instead of the /static/ exemption.
 location ^~ /larcombe/static/ {
     # allow <ADMIN_IPV4_OR_CIDR>;
     # allow <ADMIN_IPV6_OR_CIDR>;
@@ -86,7 +89,7 @@ location ^~ /larcombe/static/ {
     limit_except GET HEAD {
         deny all;
     }
-    proxy_pass http://127.0.0.1:8000/static/;
+    proxy_pass http://127.0.0.1:8000;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;

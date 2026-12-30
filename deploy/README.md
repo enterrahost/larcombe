@@ -239,9 +239,12 @@ The full operator procedure is in `docs/runbook.md`. Summary:
 - nginx changes are Larcombe-only (`deploy/nginx/*.example`): public `/u/`
   only, `/static/` + `/healthz` admin/loopback, `/api/v1/` admin + worker
   egress CIDRs + loopback, portal admin allowlist mirrored in
-  `ADMIN_ALLOWED_IPS`. `proxy_pass` strips `/larcombe` so the upstream path
-  matches the middleware exemptions (`/u/`, `/static/`, `/api/v1/`,
-  `/healthz`); `/u/` CSP is selected by upstream content type via the map in
+  `ADMIN_ALLOWED_IPS`. `proxy_pass` strips `/larcombe` for `/u/`, `/api/v1/`
+  and `/healthz` so the upstream path matches the middleware exemptions and
+  routes; `/larcombe/static/` preserves the prefix because the app's
+  StaticFiles mount only matches under `root_path` (stripping it returns 404),
+  while the raw-path middleware check keeps static admin/loopback-only.
+  `/u/` CSP is selected by upstream content type via the map in
   `larcombe-limits.conf` (page CSP vs `default-src 'none'` for theme.css).
   Back up the snippet, run `nginx -t`, reload only and keep a timed revert
   while testing.

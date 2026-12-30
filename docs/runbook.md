@@ -25,6 +25,13 @@ Before a hardened deployment, the product owner/operator supplies:
 - custody of the master, blind-index and audit keys, separate from the
   database and its backups;
 - approval of the dedicated-role/no-sudo workflow in §4.
+- PostgreSQL client tools whose **major version matches the database server
+  major** (for a PostgreSQL 16 server, PG16 `pg_dump`/`pg_restore`/`psql`, for
+  example from Ubuntu 24.04). `pg_dump`/`pg_restore` check this and fail with
+  an actionable message on a mismatch. CI pins `ubuntu-24.04` (PG16 client)
+  because GitHub's `ubuntu-latest` now ships a PostgreSQL 18 client, which
+  fails against the `postgres:16` service (`transaction_timeout` and other
+  newer settings). Do not "fix" a mismatch by ignoring the error.
 
 If an input is missing, the relevant host checkpoint is blocked; never leave
 an admin allowlist open or claim off-host backup success.
@@ -128,6 +135,13 @@ session (never in argv or logs):
   `pg_read_all_data` (needed by `pg_dump`); the audit role's read scope is the
   explicit SELECT list above, and a rerun revokes any earlier
   `pg_read_all_data` membership from `larcombe_audit`.
+- The script also removes legacy `ALTER DEFAULT PRIVILEGES` entries for the
+  owner `larcombe` that would auto-grant future tables/sequences to
+  `larcombe_app`. G7 relies on explicit per-table grants (migrations and this
+  script), so new objects must be granted deliberately; removing the broad
+  default ACLs also lets the non-superuser `larcombe_backup` restore drill
+  replay a dump (PostgreSQL rejects `ALTER DEFAULT PRIVILEGES FOR ROLE
+  larcombe` from a non-member).
 - **No sudoers file, no `pg_dump`/`psql` shell and no shared sudo account.**
   The backup service runs as `larcombe-backup` and connects with libpq
   `PGHOST`/`PGPORT`/`PGUSER`/`PGPASSWORD`/`PGPASSFILE` (preferred `PGPASSFILE`)
@@ -220,9 +234,13 @@ is at the Larcombe portal location plus the application allowlist.
   `nosniff`/frame headers in the app; nginx adds those uniformly as extra
   hardening. Verify the installed vhost's headers with curl after reload.
   Public page styling/logo must come from under `/u/`, never `/static/`.
-- `/larcombe/static/` and `/larcombe/healthz` — admin/loopback allowlist only;
-  `proxy_pass` strips `/larcombe` so upstream sees `/static/...` and
-  `/healthz` (matching the middleware exemptions/mounts).
+- `/larcombe/static/` and `/larcombe/healthz` — admin/loopback allowlist only.
+  `/larcombe/healthz` strips `/larcombe` so upstream sees `/healthz`; static
+  **preserves** the `/larcombe` prefix because the app's StaticFiles mount is
+  `/static` under `root_path=/larcombe` and the file request only matches
+  with the prefix (stripping it produces the app's 404). PortalMiddleware
+  checks the raw path, so preserved-prefix static requests still pass through
+  the admin/loopback allowlist rather than the `/static/` exemption.
 - `/larcombe/api/v1/` — admin + operator-supplied worker egress CIDRs +
   loopback; not public; body cap 128k (above the app's 64 KiB worker cap).
 - `/larcombe/` portal and all other paths — admin/loopback allowlist only,
@@ -316,7 +334,12 @@ and a restore operator environment containing:
   or remote-copy scope;
 - libpq connection settings for `larcombe_backup` (`PGHOST`/`PGPORT`/`PGUSER`/
   `PGPASSWORD` or `PGPASSFILE`, or `BACKUP_DB_URL`) used for `createdb`,
-  `pg_restore`, `dropdb` and checks — no sudo shell;
+  `pg_restore`, `dropdb` and checks — no sudo shell. A `PGPASSFILE` entry must
+  cover the maintenance database (`postgres`) and the fresh
+  `larcombe_restore_*` database as well as `larcombe_stage`; use the database
+  wildcard (`host:port:*:user:password`), otherwise restore prompts for a
+  password during its `psql -d postgres` existence check or `createdb`/
+  `pg_restore` steps;
 - the audit key ring (usually loaded from app/operator protected env) needed
   by `larcombe audit verify`;
 - `RESTORE_ADMIN_DATABASE_URL` (the `larcombe_audit` URL, or `RESTORE_DB_URL`
@@ -461,6 +484,12 @@ for a failure, 2 if it could not run); `--strict` treats warnings as failures.
 Troubleshooting: audit/keys failures usually mean missing audit key ring,
 wrong `LARCOMBE_ADMIN_DATABASE_URL` role for the command, or a key file
 permission/ownership error (0600 file, 0700 dir); never print key values.
+Backup/restore errors `pg_dump major version ... does not match PostgreSQL
+server major ...` / `pg_restore major version ...` mean the installed client
+tools do not match the server major: install the matching client major (PG16
+for a PG16 server, e.g. Ubuntu 24.04), not just `libpq`. On a `pg_dump` or
+`pg_restore` failure the script prints the last 20 lines of that tool's stderr
+(diagnostic text only, never dump contents) before exiting.
 Allowlist failures mean the host snippet and `ADMIN_ALLOWED_IPS` do not mirror
 the owner-supplied CIDRs. Backup failures usually mean the stale/absent
 manifest, a GPG recipient/keyring problem, missing backup role credentials,

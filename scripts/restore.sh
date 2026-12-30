@@ -22,6 +22,13 @@
 # never argv.
 #
 # Exit codes: 0 restore drill passed; 1 restore/verification failed; 2 usage.
+#
+# PostgreSQL client tools must match the PostgreSQL server major version:
+# pg_restore major == server major. The script checks this before decrypting/
+# creating a database and fails with an actionable message on a mismatch (for
+# example a PostgreSQL 18 client from `ubuntu-latest` against a PostgreSQL 16
+# server; CI pins Ubuntu 24.04 / PG16). On a pg_restore failure the last lines
+# of its stderr are printed (never dump contents) before the error exit.
 set -euo pipefail
 umask 077
 
@@ -65,6 +72,34 @@ sha256_file() {
 }
 
 need_cmd() { command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"; }
+
+pg_client_major() {
+    local bin="$1" out major
+    out="$("$bin" --version 2>/dev/null </dev/null || true)"
+    major="$(printf '%s\n' "$out" | sed -nE 's/^[^(]*\(PostgreSQL\) ([0-9]+).*/\1/p')"
+    [ -n "$major" ] || major="$(printf '%s\n' "$out" | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1 | cut -d. -f1 || true)"
+    printf '%s\n' "$major"
+}
+
+check_pg_client_matches_server() {
+    local client_bin="$1" client_label="$2" server_major="$3" client_major
+    client_major="$(pg_client_major "$client_bin")"
+    if ! [[ "$client_major" =~ ^[0-9]+$ ]]; then
+        warn "$client_label version could not be parsed; ensure its major matches the PostgreSQL server major ($server_major)"
+        return 0
+    fi
+    if [ "$client_major" != "$server_major" ]; then
+        die "$client_label major version $client_major does not match PostgreSQL server major $server_major; install matching PostgreSQL client tools (PostgreSQL 16 server needs the PG16 client, e.g. Ubuntu 24.04; an ubuntu-latest PG18 client fails against PG16)"
+    fi
+}
+
+server_major() {
+    local db="$1" ver major
+    ver="$(psql_admin -d "$db" -c "SHOW server_version" 2>/dev/null | head -n 1 || true)"
+    major="$(printf '%s\n' "$ver" | sed -nE 's/^[^0-9]*([0-9]+).*/\1/p')"
+    [ -n "$major" ] || die "could not determine PostgreSQL server major version"
+    printf '%s\n' "$major"
+}
 
 is_forbidden_path() {
     local p="$1"
@@ -417,6 +452,10 @@ STAGE="prepare"
 need_cmd gpg
 need_cmd python3
 need_cmd "$RESTORE_PSQL_BIN"
+need_cmd "$RESTORE_PG_RESTORE_BIN"
+STAGE="client-check"
+PG_SERVER_MAJOR="$(server_major postgres)"
+check_pg_client_matches_server "$RESTORE_PG_RESTORE_BIN" "pg_restore" "$PG_SERVER_MAJOR"
 [ -n "$RESTORE_GNUPGHOME" ] || die "RESTORE_GNUPGHOME must point at a GNUPGHOME containing the backup private key"
 check_secure_dir "$RESTORE_GNUPGHOME" "RESTORE_GNUPGHOME"
 if [ -n "$RESTORE_GPG_PASSPHRASE_FILE" ]; then
@@ -516,6 +555,10 @@ STAGE="pg_restore"
 # superuser privileges. The temporary database is dropped after the drill.
 if ! run_pg "$RESTORE_PG_RESTORE_BIN" --no-password --exit-on-error --no-owner --dbname="$FRESH_DB" \
     <"$DECRYPTED_FILE" >/dev/null 2>"$WORK_DIR/pg_restore.err"; then
+    if [ -s "$WORK_DIR/pg_restore.err" ]; then
+        warn "pg_restore stderr (last 20 lines):"
+        tail -n 20 -- "$WORK_DIR/pg_restore.err" >&2 || true
+    fi
     die "pg_restore failed; temporary database will be dropped"
 fi
 if command -v shred >/dev/null 2>&1; then

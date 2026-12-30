@@ -12,6 +12,13 @@
 #   scripts/backup.sh [--config FILE] --verify <manifest-or-dump-file|DIR>
 #
 # Exit codes: 0 success; 1 backup/verification failure; 2 usage error.
+#
+# PostgreSQL client tools must match the PostgreSQL server major version:
+# pg_dump major == server major. The script checks this before the dump and
+# fails with an actionable message on a mismatch (for example a PostgreSQL 18
+# client from `ubuntu-latest` against a PostgreSQL 16 server; CI pins Ubuntu
+# 24.04 / PG16). On a pg_dump failure the last lines of its stderr are printed
+# (never dump contents) before the error exit.
 set -euo pipefail
 umask 077
 
@@ -90,6 +97,34 @@ sha256_file() {
 
 need_cmd() {
     command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
+}
+
+pg_client_major() {
+    local bin="$1" out major
+    out="$("$bin" --version 2>/dev/null </dev/null || true)"
+    major="$(printf '%s\n' "$out" | sed -nE 's/^[^(]*\(PostgreSQL\) ([0-9]+).*/\1/p')"
+    [ -n "$major" ] || major="$(printf '%s\n' "$out" | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1 | cut -d. -f1 || true)"
+    printf '%s\n' "$major"
+}
+
+check_pg_client_matches_server() {
+    local client_bin="$1" client_label="$2" server_major="$3" client_major
+    client_major="$(pg_client_major "$client_bin")"
+    if ! [[ "$client_major" =~ ^[0-9]+$ ]]; then
+        warn "$client_label version could not be parsed; ensure its major matches the PostgreSQL server major ($server_major)"
+        return 0
+    fi
+    if [ "$client_major" != "$server_major" ]; then
+        die "$client_label major version $client_major does not match PostgreSQL server major $server_major; install matching PostgreSQL client tools (PostgreSQL 16 server needs the PG16 client, e.g. Ubuntu 24.04; an ubuntu-latest PG18 client fails against PG16)"
+    fi
+}
+
+server_major() {
+    local db="$1" ver major
+    ver="$(psql_admin -d "$db" -c "SHOW server_version" 2>/dev/null | head -n 1 || true)"
+    major="$(printf '%s\n' "$ver" | sed -nE 's/^[^0-9]*([0-9]+).*/\1/p')"
+    [ -n "$major" ] || die "could not determine PostgreSQL server major version"
+    printf '%s\n' "$major"
 }
 
 is_forbidden_path() {
@@ -894,6 +929,10 @@ PY
 run_backup() {
     STAGE="validate"
     setup_pg_connection
+    STAGE="client-check"
+    PG_SERVER_MAJOR="$(server_major "$BACKUP_DB_NAME")"
+    check_pg_client_matches_server "$BACKUP_PG_DUMP_BIN" "pg_dump" "$PG_SERVER_MAJOR"
+    STAGE="validate"
     validate_common
     prepare_remote_prefix
     validate_remote
@@ -971,6 +1010,10 @@ run_backup() {
     STAGE="dump"
     local dump_tmp="$WORK_RUN_DIR/dump.pgcustom"
     if ! run_pg "$BACKUP_PG_DUMP_BIN" -Fc --no-password --dbname="$BACKUP_DB_NAME" >"$dump_tmp" 2>"$WORK_RUN_DIR/dump.err"; then
+        if [ -s "$WORK_RUN_DIR/dump.err" ]; then
+            warn "pg_dump stderr (last 20 lines):"
+            tail -n 20 -- "$WORK_RUN_DIR/dump.err" >&2 || true
+        fi
         die "pg_dump failed; no backup was published"
     fi
     [ -s "$dump_tmp" ] || die "pg_dump produced an empty dump"
