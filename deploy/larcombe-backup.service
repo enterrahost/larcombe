@@ -1,0 +1,57 @@
+# Larcombe encrypted database backup (ADR 0009 section 6.4).
+#
+# Install after the repository scripts are at /opt/larcombe/app/scripts and the
+# 0600 backup configuration exists at /opt/larcombe/env/backup.env:
+#   sudo install -m 0644 deploy/larcombe-backup.service /etc/systemd/system/
+#   sudo install -m 0644 deploy/larcombe-backup.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now larcombe-backup.timer
+#
+# The backup job uses its own 0600 environment file, separate from app.env. It
+# runs as the dedicated no-login/no-sudo `larcombe-backup` OS account and
+# connects directly to PostgreSQL as the dedicated `larcombe_backup` database
+# role through libpq PG* variables/PGPASSFILE (or BACKUP_DB_URL). No sudo or
+# superuser shell is involved. The account is added to the `larcombe` group
+# read-only so it can execute the installed CLI for audit-anchor capture;
+# dumps, work files and manifests stay on the root disk under
+# BACKUP_LOCAL_DIR/BACKUP_WORK_DIR, never /tmp or the web root.
+#
+# ReadWritePaths must include the configured BACKUP_LOCAL_DIR and
+# BACKUP_WORK_DIR. The default is /opt/larcombe/backups (work in .work).
+
+[Unit]
+Description=Larcombe encrypted database backup
+Documentation=https://github.com/enterrahost/larcombe
+After=network-online.target postgresql@16-main.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=larcombe-backup
+Group=larcombe-backup
+SupplementaryGroups=larcombe
+WorkingDirectory=/opt/larcombe/app
+EnvironmentFile=/opt/larcombe/env/backup.env
+ExecStart=/opt/larcombe/app/scripts/backup.sh
+TimeoutStartSec=30min
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+ReadWritePaths=/opt/larcombe/backups
+ReadOnlyPaths=/opt/larcombe/app /opt/larcombe/venv -/opt/larcombe/gpg-backup

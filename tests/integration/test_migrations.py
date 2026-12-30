@@ -46,6 +46,7 @@ G1_TABLES = {
 }
 
 RLS_TABLES = (G1_TABLES - {"tenants", "users", "memberships"}) | {"worker_ip_allowlist"}
+G7_RLS_TABLES = {"audit_chain_heads", "tenant_data_keys"}
 
 APPEND_ONLY_TABLES = {
     "audit_log",
@@ -165,18 +166,25 @@ def test_rls_policies_and_triggers_exist(owner_engine) -> None:
                 )
             ).all()
         }
-    for table in RLS_TABLES:
+    for table in RLS_TABLES | G7_RLS_TABLES:
+        if table == "audit_chain_heads":
+            assert ("audit_chain_heads", "audit_chain_heads_access") in policies
+            continue
         assert (table, "tenant_isolation") in policies, table
     assert ("audit_log", "audit_global_insert") in policies
     for table in APPEND_ONLY_TABLES:
         if table == "reply_events":
             # G6 allows only the one-way processed_at/reply_matches_recipient update.
             assert (table, "guard_reply_events") in triggers, table
+        elif table == "audit_log":
+            assert (table, "guard_audit_log") in triggers, table
         else:
             assert (table, "forbid_mutation") in triggers, table
     assert ("ledger_marks", "guard_ledger_marks") in triggers
     assert ("ledger_one_shot", "guard_ledger_one_shot") in triggers
     assert ("ledger_send_hold", "guard_ledger_send_hold") in triggers
+    assert ("audit_chain_heads", "guard_audit_chain_heads") in triggers
+    assert ("tenant_data_keys", "guard_tenant_data_keys") in triggers
 
 
 def test_app_role_grants_match_adr(owner_engine) -> None:
@@ -243,7 +251,7 @@ def test_downgrade_to_base_and_upgrade_again(owner_engine, test_db_url) -> None:
             text("SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
                  "WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity "
                  "AND c.relforcerowsecurity")
-        ).scalar() == len(RLS_TABLES)
+        ).scalar() == len(RLS_TABLES | G7_RLS_TABLES)
 
 
 @pytest.mark.gate_g6
@@ -349,3 +357,195 @@ def test_migration_0004_g6_objects_indexes_grants_and_triggers(owner_engine) -> 
         "uq_reply_events_tenant_idempotency",
         "ix_reply_events_tenant_processed_at",
     } <= model_indexes
+
+
+@pytest.mark.gate_g7
+def test_migration_g7_tables_indexes_grants_rls_and_triggers(owner_engine) -> None:
+    inspector = inspect(owner_engine)
+    tables = set(inspector.get_table_names())
+    assert {"audit_chain_heads", "audit_meta", "tenant_data_keys"} <= tables
+    cols = {t: {c["name"] for c in inspector.get_columns(t)} for t in tables}
+    assert {
+        "chain_key", "tenant_id", "last_id", "last_hash", "row_count", "updated_at",
+    } <= cols["audit_chain_heads"]
+    assert {
+        "id", "initialized", "initialized_at", "audit_key_version_at_init"
+    } <= cols["audit_meta"]
+    assert {
+        "tenant_id", "key_version", "wrapped_key", "wrap_key_id", "wrap_key_version",
+        "state", "created_at", "activated_at", "retired_at", "created_by",
+    } <= cols["tenant_data_keys"]
+    assert "hash_key_version" in cols["audit_log"]
+    with owner_engine.connect() as conn:
+        indexes = {
+            (t, n) for t, n in conn.execute(
+                text("SELECT tablename, indexname FROM pg_indexes WHERE schemaname='public'")
+            ).all()
+        }
+        triggers = {
+            (t, n) for t, n in conn.execute(
+                text(
+                    "SELECT event_object_table, trigger_name FROM information_schema.triggers "
+                    "WHERE trigger_schema='public'"
+                )
+            ).all()
+        }
+        rls = {
+            name: (enabled, forced)
+            for name, enabled, forced in conn.execute(
+                text(
+                    "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class "
+                    "WHERE relname IN ('audit_chain_heads','tenant_data_keys')"
+                )
+            ).all()
+        }
+        policies = {
+            (t, n) for t, n in conn.execute(
+                text("SELECT tablename, policyname FROM pg_policies WHERE schemaname='public'")
+            ).all()
+        }
+
+        def privilege(table: str, action: str) -> bool:
+            return bool(conn.execute(
+                text("SELECT has_table_privilege('larcombe_app', :tbl, :action)"),
+                {"tbl": f"public.{table}", "action": action},
+            ).scalar())
+
+        assert ("audit_log", "ix_audit_log_global_id") in indexes
+        assert ("tenant_data_keys", "uq_tenant_data_keys_active") in indexes
+        assert ("audit_log", "guard_audit_log") in triggers
+        assert ("audit_chain_heads", "guard_audit_chain_heads") in triggers
+        assert ("tenant_data_keys", "guard_tenant_data_keys") in triggers
+        assert rls["audit_chain_heads"] == (True, True)
+        assert rls["tenant_data_keys"] == (True, True)
+        assert ("audit_chain_heads", "audit_chain_heads_access") in policies
+        assert ("tenant_data_keys", "tenant_isolation") in policies
+        assert privilege("audit_meta", "SELECT") and not privilege("audit_meta", "UPDATE")
+        assert privilege("audit_chain_heads", "SELECT")
+        assert not privilege("audit_chain_heads", "INSERT")
+        assert not privilege("audit_log", "UPDATE") and not privilege("audit_log", "DELETE")
+        assert privilege("tenant_data_keys", "SELECT")
+        assert privilege("tenant_data_keys", "INSERT") and privilege("tenant_data_keys", "UPDATE")
+        assert not privilege("tenant_data_keys", "DELETE")
+        assert conn.execute(
+            text("SELECT initialized, audit_key_version_at_init FROM audit_meta WHERE id = 1")
+        ).one()[0] is True
+
+
+@pytest.mark.gate_g7
+def test_upgrade_from_0004_with_existing_audit_rows_requires_init(
+    owner_engine, test_db_url, g7_privileged_urls
+) -> None:
+    from sqlalchemy import create_engine
+
+    from larcombe_core.audit_chain import (
+        AuditKeyRing,
+        configure_audit_ring,
+        init_chain,
+        verify_chains,
+    )
+    from larcombe_core.config import Settings
+
+    cfg = _alembic_config(test_db_url)
+    alembic_command.downgrade(cfg, "0004_g6")
+    with owner_engine.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO audit_log (tenant_id, actor_type, action, created_at) "
+            "VALUES (NULL, 'system', 'legacy.before.g7', now())"
+        ))
+    alembic_command.upgrade(cfg, "head")
+    with owner_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE audit_log NO FORCE ROW LEVEL SECURITY"))
+        meta = conn.execute(text(
+            "SELECT initialized, audit_key_version_at_init FROM audit_meta WHERE id = 1"
+        )).one()
+        assert meta[0] is False and meta[1] is None
+        row = conn.execute(text(
+            "SELECT prev_hash, hash, hash_key_version FROM audit_log "
+            "WHERE action = 'legacy.before.g7'"
+        )).one()
+        assert row == (None, None, None)
+        conn.execute(text("ALTER TABLE audit_log FORCE ROW LEVEL SECURITY"))
+    ring = AuditKeyRing.from_settings(Settings())
+    configure_audit_ring(ring)
+    audit_engine = create_engine(g7_privileged_urls["audit_url"])
+    try:
+        assert init_chain(audit_engine, ring) == "initialized"
+        result = verify_chains(audit_engine, ring, chain_keys=["global"])
+    finally:
+        audit_engine.dispose()
+    assert result["ok"] is True
+    # Leave the shared test schema clean and at head for subsequent tests.
+    with owner_engine.begin() as conn:
+        conn.execute(text("TRUNCATE TABLE audit_log, audit_chain_heads RESTART IDENTITY"))
+        conn.execute(text(
+            "UPDATE audit_meta SET initialized = true, initialized_at = now(), "
+            "audit_key_version_at_init = NULL WHERE id = 1"
+        ))
+
+
+@pytest.mark.gate_g7
+def test_populated_chain_downgrade_and_upgrade_cycle(
+    owner_engine, test_db_url, make_tenant, g7_privileged_urls
+) -> None:
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from larcombe_core.audit import write_audit
+    from larcombe_core.audit_chain import (
+        AuditKeyRing,
+        configure_audit_ring,
+        init_chain,
+        verify_chains,
+    )
+    from larcombe_core.config import Settings
+    from larcombe_core.db.tenant import bind_tenant
+
+    tenant = make_tenant()
+    with Session(owner_engine) as session:
+        bind_tenant(session, tenant)
+        write_audit(
+            session, tenant_id=tenant, actor_type="user", action="downgrade.seed",
+            after={"count": 1},
+        )
+        write_audit(session, tenant_id=None, actor_type="system", action="downgrade.global")
+        session.commit()
+    ring = AuditKeyRing.from_settings(Settings())
+    configure_audit_ring(ring)
+    audit_engine = create_engine(g7_privileged_urls["audit_url"])
+    try:
+        assert verify_chains(audit_engine, ring, chain_keys=None)["ok"] is True
+        cfg = _alembic_config(test_db_url)
+        # A populated chain downgrade must null prev/hash/hash_key_version before
+        # dropping the G7 column, then upgrade leaves legacy rows for init.
+        alembic_command.downgrade(cfg, "0004_g6")
+        assert "hash_key_version" not in {
+            c["name"] for c in inspect(owner_engine).get_columns("audit_log")
+        }
+        with Session(owner_engine) as session:
+            bind_tenant(session, tenant)
+            row = session.execute(text(
+                "SELECT prev_hash, hash FROM audit_log WHERE action = 'downgrade.seed'"
+            )).one()
+            assert tuple(row) == (None, None)
+        alembic_command.upgrade(cfg, "head")
+        with Session(owner_engine) as session:
+            bind_tenant(session, tenant)
+            row = session.execute(text(
+                "SELECT prev_hash, hash, hash_key_version FROM audit_log "
+                "WHERE action = 'downgrade.seed'"
+            )).one()
+            assert tuple(row) == (None, None, None)
+        assert init_chain(audit_engine, ring) == "initialized"
+        assert verify_chains(audit_engine, ring, chain_keys=None)["ok"] is True
+    finally:
+        audit_engine.dispose()
+        with owner_engine.begin() as conn:
+            conn.execute(text(
+                "TRUNCATE TABLE audit_log, audit_chain_heads, tenants, users, "
+                "login_attempts, auth_challenges RESTART IDENTITY CASCADE"
+            ))
+            conn.execute(text(
+                "UPDATE audit_meta SET initialized = true, initialized_at = now(), "
+                "audit_key_version_at_init = NULL WHERE id = 1"
+            ))

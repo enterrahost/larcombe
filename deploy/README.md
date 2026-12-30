@@ -11,7 +11,13 @@ generated environment file or secret belongs in this repository.
 | `larcombe-web.service` | FastAPI/Uvicorn web portal on `127.0.0.1:8000`, behind nginx |
 | `larcombe-dispatch.service` | One-shot dispatcher pass (`larcombe dispatch --once`) |
 | `larcombe-dispatch.timer` | Runs the dispatcher pass every 30 seconds |
+| `larcombe-backup.service` | One-shot encrypted `pg_dump` backup job (dedicated backup env) |
+| `larcombe-backup.timer` | Daily 02:15 UTC backup schedule, persistent, randomized delay |
 | `env.example` | Environment template showing every variable the app reads |
+| `backup.env.example` | Separate 0600 backup-job environment template |
+| `larcombe-install-backup-timer.sh` | Renders `BACKUP_TIME_UTC` into a timer drop-in |
+| `nginx/larcombe-staging.conf.example` | Larcombe-only nginx locations/allowlists template |
+| `nginx/larcombe-limits.conf.example` | Additive `limit_req_zone` and `$larcombe_u_csp` content-type CSP map for the public `/u/` page |
 
 ## Layout and service account
 
@@ -20,12 +26,25 @@ generated environment file or secret belongs in this repository.
   `uv sync --all-packages --dev --locked`)
 - Environment file: `/opt/larcombe/env/app.env`, mode `0600`
 - Writable logs directory: `/opt/larcombe/logs`
-- The units run as the dedicated, unprivileged `larcombe` account. Create it
+- Backup directory: `/opt/larcombe/backups` (`0700`); work dir under it (`0700`,
+  root disk, never `/tmp`); separate restore work dir
+  `/opt/larcombe/restore-work` (`0700`, never inside backups); public-only
+  backup GPG keyring at `/opt/larcombe/gpg-backup` (`0700`)
+- The web and dispatcher units run as the dedicated, unprivileged `larcombe`
+  account (no sudo; hardened with NoNewPrivileges/CapabilityBoundingSet=).
+  Create it
   during deployment (for example `useradd --system --home-dir /opt/larcombe
   --shell /usr/sbin/nologin larcombe`) or adjust `User=`/`Group=` to the
   host's own service account. It must be able to read the app and venv and
   write the logs directory. systemd reads `EnvironmentFile` as root before
   dropping privileges, so the env file may stay `0600`.
+- Backup/restore run as a **separate** no-login/no-sudo `larcombe-backup`
+  account, added to the `larcombe` group read-only so it can execute the
+  installed CLI. It owns `/opt/larcombe/backups` (and `.work`),
+  `/opt/larcombe/restore-work`, `/opt/larcombe/gpg-backup` (public-only
+  keyring) and
+  `/opt/larcombe/env/backup.env` (0600). Do not share the app account or give
+  it sudo; database access uses dedicated roles and libpq credentials.
 
 ## Environment
 
@@ -39,6 +58,14 @@ keep it out of git. Important variables:
   only. It has no fallback; the dispatcher uses only the runtime URL.
 - `LARCOMBE_MIGRATION_URL` — Alembic only. Never read by the running
   processes.
+- Database roles: `larcombe_app` (runtime), `larcombe_audit` (privileged
+  audit/doctor explicit-SELECT scope + audit init, no `pg_read_all_data`; used
+  as `LARCOMBE_ADMIN_DATABASE_URL` for audit commands) and `larcombe_backup`
+  (backup/restore; `CREATEDB BYPASSRLS` + `pg_read_all_data`).
+  `scripts/setup_app_role.sql` provisions all three
+  after migrations; passwords come from `LARCOMBE_APP_ROLE_PASSWORD`,
+  `LARCOMBE_AUDIT_ROLE_PASSWORD`, `LARCOMBE_BACKUP_ROLE_PASSWORD` in the
+  operator environment, never from argv or logs.
 - `LARCOMBE_WORKER_TOKEN_SECRET` — dedicated HMAC secret for hashing worker
   bearer tokens (ADR 0007 §7.1). At least 32 random bytes, for example
   `openssl rand -base64 48`. When unset, the app falls back to the
@@ -49,6 +76,11 @@ keep it out of git. Important variables:
   `LARCOMBE_BLIND_INDEX_KEY` and `LARCOMBE_KEY_ID` /
   `LARCOMBE_KEY_VERSION` — session, CSRF and field-encryption secrets. Back
   them up separately from the database.
+- `LARCOMBE_AUDIT_KEY` / `LARCOMBE_AUDIT_KEY_VERSION` (and optional
+  `LARCOMBE_AUDIT_PREVIOUS_KEYS`) — audit hash-chain HMAC key ring; retain
+  every version referenced by rows. Master, blind-index and audit keys also
+  accept `_FILE` paths (0600, outside web root/repo). Use a real
+  `LARCOMBE_KEY_ID` outside local/test; dev key IDs are refused there.
 - `LARCOMBE_ORIGIN`, `LARCOMBE_RP_ID`, `LARCOMBE_ROOT_PATH`,
   `LARCOMBE_WEB_DIR`, `ADMIN_ALLOWED_IPS`, `TRUSTED_PROXY_IPS` — browser
   origin and WebAuthn RP ID, the reverse-proxy prefix (`/larcombe` here), the
@@ -74,6 +106,9 @@ keep it out of git. Important variables:
   per-token fixed-window worker API limit (over limit → 429 with
   `Retry-After`). It is per token, not per tenant; pacing and the
   one-outstanding-lease gates still apply.
+- `LARCOMBE_UNSUBSCRIBE_EXPIRY_DAYS` (default `365`) and
+  `LARCOMBE_UNSUBSCRIBE_RATE_LIMIT` (default `30` per 600 s) — public
+  unsubscribe capability limits.
 
 ## Database migrations (upgrade)
 
@@ -89,8 +124,12 @@ LARCOMBE_MIGRATION_URL='postgresql+psycopg://<owner>:<password>@127.0.0.1:5432/<
 
 Create the `larcombe_app` login role **before** migrating: migrations grant
 explicit least-privilege table/sequence privileges only when that role
-already exists, and they never create roles. `scripts/setup_app_role.sql`
-refreshes the role's attributes, password and grants afterwards if needed.
+already exists, and they never create roles. After migrations, run
+`scripts/setup_app_role.sql` as the database superuser with
+`LARCOMBE_APP_ROLE_PASSWORD`, `LARCOMBE_AUDIT_ROLE_PASSWORD` and
+`LARCOMBE_BACKUP_ROLE_PASSWORD` set; it creates/refreshes all three login
+roles (`larcombe_app`, `larcombe_audit`, `larcombe_backup`) and resets their
+least-privilege grants. It is safe to rerun after every migration.
 
 The G5 dispatcher/worker release adds migration **`0003_g5`** (worker tokens,
 worker IP allowlist and message lease/retry columns). Run `alembic upgrade
@@ -149,12 +188,67 @@ as a long-lived unit; do not enable both the loop and the timer.
 2. `/opt/larcombe/tools/uv-venv/bin/uv sync --all-packages --dev --locked`
    with `UV_PROJECT_ENVIRONMENT=/opt/larcombe/venv`.
 3. Run `alembic upgrade head` as the owner with `LARCOMBE_MIGRATION_URL` if
-   the release adds a migration (G5: `0003_g5`).
-4. `sudo systemctl restart larcombe-web`.
-5. Install or update the dispatcher units and `sudo systemctl enable --now
+   the release adds a migration (G5: `0003_g5`; G6: `0004_g6`; G7:
+   `0005_g7_audit_chain` then `0006_g7_encryption`).
+4. Run `scripts/setup_app_role.sql` as the database superuser (with the three
+   role-password environment variables) to create/refresh the runtime, audit
+   and backup roles and their grants. For a fresh G7 audit chain, run
+   `larcombe audit init --all` with `LARCOMBE_ADMIN_DATABASE_URL` set to the
+   `larcombe_audit` URL and the audit key ring in the operator environment.
+5. `sudo systemctl restart larcombe-web`.
+6. Install or update the dispatcher units and `sudo systemctl enable --now
    larcombe-dispatch.timer`; check `systemctl status` and the journal.
-6. Smoke the dispatcher with `larcombe dispatch --once` (under the staging
+7. Install/refresh the backup service and timer
+   (`deploy/larcombe-backup.service`, `.timer`), run
+   `deploy/larcombe-install-backup-timer.sh` if `BACKUP_TIME_UTC` differs
+   from 02:15, and verify `backup.sh --dry-run` as `larcombe-backup`.
+8. Smoke the dispatcher with `larcombe dispatch --once` (under the staging
    environment) and check `GET /healthz` and the portal login page.
+
+## Backups, restore and G7 deployment hardening
+
+The full operator procedure is in `docs/runbook.md`. Summary:
+
+- `scripts/backup.sh` reads its own 0600 `backup.env` (not `app.env`), dumps
+  the database directly as the dedicated **`larcombe_backup`** role
+  (`LOGIN NOSUPERUSER CREATEDB BYPASSRLS`, member of `pg_read_all_data`) via
+  libpq `PG*` env/`PGPASSFILE` (or `BACKUP_DB_URL`); no sudo or superuser
+  shell. It captures an audit anchor, GPG-encrypts the custom-format dump,
+  and publishes an atomic manifest/sha256/anchor/latest plus optional verified
+  remote copy. It supports `--dry-run` and `--verify`; retention only touches
+  Larcombe timestamped files. The database name is derived from
+  `BACKUP_DB_NAME`/`PGDATABASE`/`BACKUP_DB_URL`/`LARCOMBE_ADMIN_DATABASE_URL`
+  and conflicting names are refused. `larcombe audit anchor` must run without
+  an audit key ring; backup.env carries no audit/encryption keys.
+  rsync/scp verify the remote file with remote `sha256sum -c`; sftp has no
+  remote shell, so it fetches the uploaded archive back and hashes the fetched
+  bytes locally (extra download).
+- `scripts/restore.sh <manifest|dump|DIR> [--keep] [--yes]` restores only into
+  a fresh `larcombe_restore_<UTC>` database owned by the backup role, verifies
+  manifest/checksum/GPG, runs `alembic current`, row-count and audit-anchor
+  verification and a runtime role smoke, then drops the temporary DB unless
+  `--keep`. It uses libpq `PG*` env/`PGPASSFILE` (dedicated backup role, no
+  sudo) and `--no-owner` for the temporary drill DB; `RESTORE_ADMIN_DATABASE_URL`
+  / `RESTORE_DB_URL` supply the alembic/audit verification URLs. The temporary
+  decrypted dump lives under `RESTORE_WORK_DIR` (default
+  `/opt/larcombe/restore-work`; refused inside the backup directories) and is
+  shredded/removed after `pg_restore` and in the EXIT trap.
+- `larcombe-backup.timer` defaults to daily 02:15 UTC. Change the time with
+  `deploy/larcombe-install-backup-timer.sh` (or a timer drop-in), and keep
+  `BACKUP_TIME_UTC` documented in `backup.env`.
+- nginx changes are Larcombe-only (`deploy/nginx/*.example`): public `/u/`
+  only, `/static/` + `/healthz` admin/loopback, `/api/v1/` admin + worker
+  egress CIDRs + loopback, portal admin allowlist mirrored in
+  `ADMIN_ALLOWED_IPS`. `proxy_pass` strips `/larcombe` so the upstream path
+  matches the middleware exemptions (`/u/`, `/static/`, `/api/v1/`,
+  `/healthz`); `/u/` CSP is selected by upstream content type via the map in
+  `larcombe-limits.conf` (page CSP vs `default-src 'none'` for theme.css).
+  Back up the snippet, run `nginx -t`, reload only and keep a timed revert
+  while testing.
+- The web/dispatch units add kernel/device/namespace/syscall restrictions.
+  The backup unit runs as `larcombe-backup`, keeps `NoNewPrivileges` and an
+  empty capability set, and uses no sudo; its only writable path is the
+  backup directory.
 
 ## Manual local SMTP capture (G5 checkpoint)
 

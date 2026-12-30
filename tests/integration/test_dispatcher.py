@@ -552,7 +552,7 @@ def test_ambiguous_late_sent_retry_exhaustion_and_reaper(
     assert exp["id"] == ids[2]
     exp_id = exp["id"]
     fixed_clock.advance(g2_settings.lease_seconds + 1)
-    counts = dispatch_once(owner_engine, g2_settings, cipher, fixed_clock.now)
+    counts = dispatch_once(owner_engine, g2_settings, app.state.cipher, fixed_clock.now)
     assert counts["reaped"] >= 1
     with Session(owner_engine) as session:
         bind_tenant(session, tenant_id)

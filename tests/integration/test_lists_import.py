@@ -138,6 +138,7 @@ def test_contact_crud_normalisation_encryption_and_validation(
 ) -> None:
     info = enrol(g2_settings, monkeypatch, fixed_clock)
     client, tenant_id = info["client"], info["tenant_id"]
+    runtime_cipher = info["app"].state.cipher
 
     created = post_json(
         client,
@@ -168,13 +169,13 @@ def test_contact_crud_normalisation_encryption_and_validation(
             {"id": uuid.UUID(contact_id), "tenant_id": tenant_id},
         ).one()
     assert row.email_hash == cipher.email_hash("alice@example.com")
-    assert row.country == "ZA" and row.key_id == "test-key"
+    assert row.country == "ZA" and row.key_id == "tenant-dek"
     encrypted = bytes(row.email_enc)
     assert b"alice@example.com" not in encrypted and b"Alice" not in encrypted
     assert b"Alice" not in bytes(row.first_name_enc)
     assert b"Acme" not in bytes(row.company_enc)
     assert (
-        cipher.decrypt(
+        runtime_cipher.decrypt(
             encrypted,
             tenant_id=tenant_id,
             table="contacts",

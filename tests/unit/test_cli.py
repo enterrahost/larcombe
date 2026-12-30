@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import larcombe_core
-from larcombe_core.cli import DOCTOR_PLACEHOLDER, main
+from larcombe_core.cli import main
 
 pytestmark = pytest.mark.gate_g0
 
@@ -35,11 +36,12 @@ def test_console_script_version_flag_prints_version() -> None:
     assert result.stdout.strip() == f"larcombe {larcombe_core.__version__}"
 
 
-def test_doctor_prints_placeholder(capsys: pytest.CaptureFixture[str]) -> None:
-    """``larcombe doctor`` prints the G0 placeholder and exits zero."""
-    assert main(["doctor"]) == 0
-    assert capsys.readouterr().out.strip() == DOCTOR_PLACEHOLDER
-    assert DOCTOR_PLACEHOLDER == "not implemented yet"
+def test_doctor_json_is_a_real_read_only_report(capsys: pytest.CaptureFixture[str]) -> None:
+    """G7 replaces the G0 doctor placeholder with a JSON report."""
+    result = main(["doctor", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert result in (0, 1)
+    assert "checks" in report and report["checks"]
 
 
 def test_bare_invocation_prints_help(capsys: pytest.CaptureFixture[str]) -> None:

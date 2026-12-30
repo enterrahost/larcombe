@@ -115,6 +115,7 @@ def test_from_settings_reads_base64_keys(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("LARCOMBE_BLIND_INDEX_KEY", blind)
     monkeypatch.setenv("LARCOMBE_KEY_ID", "test-key")
     monkeypatch.setenv("LARCOMBE_KEY_VERSION", "2")
+    monkeypatch.setenv("LARCOMBE_ORIGIN", "http://localhost:8000")
     cipher = FieldCipher.from_settings(Settings())
     assert cipher.key_id == "test-key"
     assert cipher.key_version == 2
@@ -126,5 +127,6 @@ def test_from_settings_requires_both_keys(monkeypatch: pytest.MonkeyPatch) -> No
     """A missing key raises a clear, secret-free error."""
     monkeypatch.delenv("LARCOMBE_MASTER_KEY", raising=False)
     monkeypatch.delenv("LARCOMBE_BLIND_INDEX_KEY", raising=False)
+    monkeypatch.setenv("LARCOMBE_ORIGIN", "http://localhost:8000")
     with pytest.raises(ValueError, match="LARCOMBE_MASTER_KEY"):
         FieldCipher.from_settings(Settings())

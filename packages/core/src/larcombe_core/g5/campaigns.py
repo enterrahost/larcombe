@@ -290,7 +290,8 @@ def activate_campaign(
             body_enc=repo._encrypt(
                 body_txt, table="messages", column="body_enc", row_id=message_id
             ),
-            key_id=cipher.key_id, key_version=cipher.key_version,
+            key_id=cipher.key_metadata(tenant.id)[0],
+            key_version=cipher.key_metadata(tenant.id)[1],
             sending_domain=sending_domain, scheduled_at=now,
             attempt_count=0, approved_by=None, approved_at=None, error=error,
             origin="campaign",

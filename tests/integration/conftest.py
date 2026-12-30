@@ -65,6 +65,77 @@ def app_db_url() -> str:
     return _require_test_url("TEST_APP_DATABASE_URL")
 
 
+@pytest.fixture(scope="session")
+def g7_privileged_urls(test_db_url: str):
+    """Return privileged (BYPASSRLS/backup) URLs for this test cluster.
+
+    CI's TEST_DATABASE_URL role is a superuser. On a shared cluster the test
+    role can be a non-superuser owner, so provision the documented G7 roles
+    through local postgres access when available (test only).
+    """
+    import subprocess
+
+    from sqlalchemy.engine import make_url
+
+    url = make_url(test_db_url)
+    engine = create_engine(test_db_url)
+    try:
+        with engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")
+            ).one()
+    finally:
+        engine.dispose()
+    if row[0] or row[1]:
+        return {"audit_url": test_db_url, "backup_url": test_db_url, "db_name": url.database}
+    password = (url.password or "").replace("'", "''")
+    db_name = url.database
+    sql = f"""
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='larcombe_audit') THEN
+    CREATE ROLE larcombe_audit LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+  ALTER ROLE larcombe_audit WITH LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE
+    PASSWORD '{password}';
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='larcombe_backup') THEN
+    CREATE ROLE larcombe_backup LOGIN NOSUPERUSER BYPASSRLS CREATEDB NOCREATEROLE;
+  END IF;
+  ALTER ROLE larcombe_backup WITH LOGIN NOSUPERUSER BYPASSRLS CREATEDB NOCREATEROLE
+    PASSWORD '{password}';
+END
+$$;
+GRANT pg_read_all_data TO larcombe_audit;
+GRANT pg_read_all_data TO larcombe_backup;
+GRANT CONNECT ON DATABASE "{db_name}" TO larcombe_audit, larcombe_backup;
+GRANT USAGE ON SCHEMA public TO larcombe_audit, larcombe_backup;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO larcombe_audit, larcombe_backup;
+GRANT INSERT, UPDATE ON TABLE public.audit_log, public.audit_chain_heads TO larcombe_audit;
+GRANT SELECT, UPDATE ON TABLE public.audit_meta TO larcombe_audit;
+GRANT USAGE, SELECT ON SEQUENCE public.audit_log_id_seq TO larcombe_audit;
+"""
+    try:
+        subprocess.run(
+            ["sudo", "-n", "-u", "postgres", "psql", "-X", "-q",
+             "-v", "ON_ERROR_STOP=1", "-d", db_name],
+            input=sql, text=True, capture_output=True, check=True, timeout=30,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            "G7 privileged test roles require a superuser TEST_DATABASE_URL or "
+            "passwordless local postgres sudo (test-only)"
+        ) from exc
+    return {
+        "audit_url": url.set(username="larcombe_audit", password=url.password).render_as_string(
+            hide_password=False
+        ),
+        "backup_url": url.set(username="larcombe_backup", password=url.password).render_as_string(
+            hide_password=False
+        ),
+        "db_name": db_name,
+    }
+
+
 @pytest.fixture(scope="session", autouse=True)
 def migrated_database(test_db_url: str) -> None:
     """Reset the test schema and migrate from empty to head once per session."""

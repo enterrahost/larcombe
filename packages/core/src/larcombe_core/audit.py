@@ -10,13 +10,22 @@ strings, so encrypted field plaintext and raw tokens cannot be written here.
 from __future__ import annotations
 
 import json
+from datetime import UTC
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from larcombe_core.db.models import AuditLog
+from larcombe_core import clock
+from larcombe_core.audit_chain import (
+    GENESIS,
+    AuditChainUninitialized,
+    canonical_row,
+    chain_key_for,
+    compute_hash,
+    get_audit_ring,
+)
 from larcombe_core.db.tenant import TENANT_INFO_KEY, bind_tenant
 
 ACTOR_TYPES = ("user", "worker", "system", "anonymous")
@@ -162,7 +171,7 @@ def _validate_snapshot(snapshot: dict[str, Any] | None, label: str) -> dict[str,
         elif isinstance(value, str):
             if "@" in value:
                 raise ValueError(f"{label} must not contain an email address")
-        elif value is not None and not isinstance(value, (bool, int, float)):
+        elif value is not None and not isinstance(value, (bool, int)):
             raise TypeError(f"{label} contains a non-scalar value of type {type(value).__name__}")
 
     check(snapshot)
@@ -209,53 +218,74 @@ def write_audit(
     before_checked = _validate_snapshot(before, "before")
     after_checked = _validate_snapshot(after, "after")
 
-    if canonical_tenant is None:
-        # A global row is inserted through the global INSERT policy and, by
-        # design, is invisible to the SELECT policy. An ORM insert would add
-        # RETURNING and fail the invisible-row check, so insert without it and
-        # read the identity value from the session-local sequence.
-        session.execute(
-            text(
-                "INSERT INTO audit_log (tenant_id, actor_type, actor_id, action, "
-                "target_type, target_id, before_json, after_json, reason, request_id, ip, "
-                "user_agent) VALUES (NULL, :actor_type, :actor_id, :action, :target_type, "
-                ":target_id, CAST(:before_json AS jsonb), CAST(:after_json AS jsonb), "
-                ":reason, :request_id, CAST(:ip AS inet), :user_agent)"
-            ),
-            {
-                "actor_type": actor_type,
-                "actor_id": actor_id,
-                "action": action,
-                "target_type": target_type,
-                "target_id": target_id,
-                "before_json": json.dumps(before_checked) if before_checked is not None else None,
-                "after_json": json.dumps(after_checked) if after_checked is not None else None,
-                "reason": reason,
-                "request_id": request_id,
-                "ip": ip,
-                "user_agent": user_agent,
-            },
-        )
-        return int(
-            session.execute(
-                text("SELECT currval(pg_get_serial_sequence('audit_log', 'id'))")
-            ).scalar_one()
-        )
-
-    row = AuditLog(
-        tenant_id=canonical_tenant,
-        actor_type=actor_type,
-        actor_id=actor_id,
-        action=action,
-        target_type=target_type,
-        target_id=target_id,
-        before_json=before_checked,
-        after_json=after_checked,
-        reason=reason,
-        request_id=request_id,
-        ip=ip,
-        user_agent=user_agent,
+    ring = get_audit_ring()
+    chain_key = chain_key_for(canonical_tenant)
+    session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"larcombe:audit:{chain_key}"},
     )
-    session.add(row)
-    session.flush()
-    return int(row.id)
+    initialized = session.execute(
+        text("SELECT initialized FROM audit_meta WHERE id = 1")
+    ).scalar_one()
+    if not initialized:
+        raise AuditChainUninitialized("audit chain is not initialized")
+    head_hash = session.execute(
+        text("SELECT last_hash FROM audit_chain_heads WHERE chain_key = :ck"),
+        {"ck": chain_key},
+    ).scalar_one_or_none()
+    prev_hash = bytes(head_hash) if head_hash is not None else GENESIS
+    row_id = int(
+        session.execute(
+            text("SELECT nextval(pg_get_serial_sequence('audit_log', 'id'))")
+        ).scalar_one()
+    )
+    created_at = clock.now().astimezone(UTC)
+    row_for_hash = {
+        "id": row_id,
+        "tenant_id": canonical_tenant,
+        "actor_type": actor_type,
+        "actor_id": actor_id,
+        "action": action,
+        "target_type": target_type,
+        "target_id": target_id,
+        "before_json": before_checked,
+        "after_json": after_checked,
+        "reason": reason,
+        "request_id": request_id,
+        "ip": ip,
+        "user_agent": user_agent,
+        "created_at": created_at,
+    }
+    digest = compute_hash(ring.current_key, prev_hash, canonical_row(row_for_hash))
+    session.execute(
+        text(
+            "INSERT INTO audit_log (id, tenant_id, actor_type, actor_id, action, "
+            "target_type, target_id, before_json, after_json, reason, request_id, ip, "
+            "user_agent, prev_hash, hash, hash_key_version, created_at) "
+            "OVERRIDING SYSTEM VALUE VALUES "
+            "(:id, :tenant_id, :actor_type, :actor_id, :action, :target_type, "
+            ":target_id, CAST(:before_json AS jsonb), CAST(:after_json AS jsonb), "
+            ":reason, :request_id, CAST(:ip AS inet), :user_agent, :prev_hash, :hash, "
+            ":hash_key_version, :created_at)"
+        ),
+        {
+            "id": row_id,
+            "tenant_id": canonical_tenant,
+            "actor_type": actor_type,
+            "actor_id": actor_id,
+            "action": action,
+            "target_type": target_type,
+            "target_id": target_id,
+            "before_json": json.dumps(before_checked) if before_checked is not None else None,
+            "after_json": json.dumps(after_checked) if after_checked is not None else None,
+            "reason": reason,
+            "request_id": request_id,
+            "ip": ip,
+            "user_agent": user_agent,
+            "prev_hash": prev_hash,
+            "hash": digest,
+            "hash_key_version": ring.current_version,
+            "created_at": created_at,
+        },
+    )
+    return row_id

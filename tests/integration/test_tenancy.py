@@ -859,5 +859,13 @@ def test_app_role_cross_tenant_insert_denied(
         bind_tenant(session, tenant_b)
         with pytest.raises(DBAPIError) as excinfo:
             session.execute(text(sql), params)
-        assert "row-level security" in str(excinfo.value).lower(), table
+        message = str(excinfo.value).lower()
+        if table == "audit_log":
+            assert (
+                "audit row must carry" in message
+                or "row-level security" in message
+                or "audit chain" in message
+            ), table
+        else:
+            assert "row-level security" in message, table
         session.rollback()

@@ -38,8 +38,32 @@ class Settings(BaseSettings):
         default=None, validation_alias="LARCOMBE_ADMIN_DATABASE_URL"
     )
     master_key: SecretStr | None = Field(default=None, validation_alias="LARCOMBE_MASTER_KEY")
+    master_key_file: Path | None = Field(
+        default=None, validation_alias="LARCOMBE_MASTER_KEY_FILE"
+    )
     blind_index_key: SecretStr | None = Field(
         default=None, validation_alias="LARCOMBE_BLIND_INDEX_KEY"
+    )
+    blind_index_key_file: Path | None = Field(
+        default=None, validation_alias="LARCOMBE_BLIND_INDEX_KEY_FILE"
+    )
+    blind_index_key_version: str = Field(
+        default="1", validation_alias="LARCOMBE_BLIND_INDEX_KEY_VERSION"
+    )
+    audit_key: SecretStr | None = Field(
+        default=None, validation_alias="LARCOMBE_AUDIT_KEY"
+    )
+    audit_key_file: Path | None = Field(
+        default=None, validation_alias="LARCOMBE_AUDIT_KEY_FILE"
+    )
+    audit_key_version: int = Field(
+        default=1, ge=1, validation_alias="LARCOMBE_AUDIT_KEY_VERSION"
+    )
+    audit_previous_keys: SecretStr | None = Field(
+        default=None, validation_alias="LARCOMBE_AUDIT_PREVIOUS_KEYS"
+    )
+    audit_previous_keys_file: Path | None = Field(
+        default=None, validation_alias="LARCOMBE_AUDIT_PREVIOUS_KEYS_FILE"
     )
     key_id: str = Field(default="dev-key-1", validation_alias="LARCOMBE_KEY_ID")
     key_version: int = Field(default=1, validation_alias="LARCOMBE_KEY_VERSION")

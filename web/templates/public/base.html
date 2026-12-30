@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>{% block title %}Email preferences{% endblock %}</title>
-  <link rel="stylesheet" href="{{ request.url_for('static', path='css/style.css') }}" data-lc-style="system-default">
-  {% if custom_css_url is defined and custom_css_url %}<link rel="stylesheet" href="{{ custom_css_url }}" data-lc-style="custom">{% endif %}
-  {% if theme_css_url is defined and theme_css_url %}<link rel="stylesheet" href="{{ theme_css_url }}" data-lc-style="tenant-theme">{% endif %}
+  {% set public_token = request.path_params.get('token', '') if request.path_params is defined else '' %}
+  {% set public_theme_href = theme_css_url if theme_css_url is defined and theme_css_url else (root_path|default('')) ~ '/u/' ~ public_token ~ '/theme.css' %}
+  <link rel="stylesheet" href="{{ public_theme_href }}" data-lc-style="tenant-theme">
 </head>
 <body data-lc-page="{% block page_id %}unsubscribe{% endblock %}">
   <a data-lc-component="skip-link" href="#main">Skip to content</a>

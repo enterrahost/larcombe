@@ -60,6 +60,27 @@ jobs:
       - name: Lint
         run: uv run ruff check .
 
+      - name: Secret scan
+        run: python3 deploy/secret-scan.py
+
+      - name: Dependency vulnerability audit
+        # Fails on any known vulnerability in the environment. A network or
+        # registry failure is a failed step, never treated as clean.
+        # Accepted risk (reviewed 2026-12-30): PYSEC-2026-1845 / CVE-2025-71176
+        # is a MEDIUM local-tmpdir issue in pytest 8.4.2 (fixed in 9.0.3). The
+        # project pins pytest>=8.3,<9, so the upgrade is owned by the dependency
+        # bump. The ignore is time-bounded: this step fails after 2027-01-31.
+        # Remove the ignore once pytest>=9.0.3 is locked.
+        run: |
+          if [ "$(date -u +%Y%m%d)" -gt 20270131 ]; then
+            echo "Accepted risk PYSEC-2026-1845 expired: bump pytest>=9.0.3 and remove the ignore." >&2
+            exit 1
+          fi
+          # Audit exactly the locked dependency set (including dev tools),
+          # not pip-audit's own overlay dependencies.
+          uv export --frozen --no-hashes --no-emit-project -o /tmp/larcombe-requirements.txt
+          uv run --with pip-audit pip-audit -r /tmp/larcombe-requirements.txt --ignore-vuln PYSEC-2026-1845
+
       - name: Create runtime database role (RLS tests)
         run: |
           psql "postgresql://larcombe:larcombe_test_password@localhost:5432/larcombe_test" -v ON_ERROR_STOP=1 <<'SQL'

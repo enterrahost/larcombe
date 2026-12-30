@@ -1,0 +1,13 @@
+# /etc/nginx/conf.d/larcombe-limits.conf  (http context; install mode 0644)
+# Additive Larcombe-only rate-limit zone and CSP map for the public
+# unsubscribe page. Do not edit nginx.conf or existing zones/maps.
+limit_req_zone $binary_remote_addr zone=larcombe_u:10m rate=20r/m;
+
+# Select the public /u/ Content-Security-Policy by upstream content type so
+# the theme.css route keeps the app's stricter default-src 'none'. HTML pages
+# and nginx-generated 429/error responses (no upstream content type) get the
+# public page CSP. The snippet's add_header uses this map.
+map $upstream_http_content_type $larcombe_u_csp {
+    ~^text/css "default-src 'none'";
+    default "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+}

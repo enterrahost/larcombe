@@ -506,6 +506,7 @@ class AuditLog(Base):
     user_agent: Mapped[str | None] = mapped_column(Text)
     prev_hash: Mapped[bytes | None] = mapped_column(BYTEA)
     hash: Mapped[bytes | None] = mapped_column(BYTEA)
+    hash_key_version: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = _created_at()
 
 

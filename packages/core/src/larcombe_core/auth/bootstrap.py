@@ -52,6 +52,26 @@ def _admin_settings(settings: Settings) -> tuple[str, str, str, str, bytes, Fiel
         raise ValueError("LARCOMBE_ROOT_PATH must start with '/'")
     root_path = root_path.rstrip("/")
     cipher = FieldCipher.from_settings(settings)
+    from larcombe_core.audit_chain import AuditKeyRing, configure_audit_ring
+    from larcombe_core.secret_files import decode_key, enforce_dev_guard, read_secret_value
+
+    ring = AuditKeyRing.from_settings(settings)
+    configure_audit_ring(ring)
+    master_text = read_secret_value(
+        settings, value_attr="master_key", file_attr="master_key_file",
+        setting_name="LARCOMBE_MASTER_KEY",
+    )
+    blind_text = read_secret_value(
+        settings, value_attr="blind_index_key", file_attr="blind_index_key_file",
+        setting_name="LARCOMBE_BLIND_INDEX_KEY",
+    )
+    assert master_text is not None and blind_text is not None
+    enforce_dev_guard(
+        settings,
+        master_key=decode_key(master_text, setting="LARCOMBE_MASTER_KEY"),
+        blind_index_key=decode_key(blind_text, setting="LARCOMBE_BLIND_INDEX_KEY"),
+        audit_keys={v: ring.key(v) for v in ring.versions},
+    )
     return (
         admin_url,
         origin,

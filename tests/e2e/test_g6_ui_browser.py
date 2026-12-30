@@ -22,11 +22,11 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
+from larcombe_core.audit_chain import configure_audit_ring
 from larcombe_core.auth.bootstrap import bootstrap
 from larcombe_core.compliance import loader as compliance_loader
 from larcombe_core.compliance.engine import ComplianceEngine
 from larcombe_core.config import Settings
-from larcombe_core.crypto import FieldCipher
 from larcombe_core.db.models import CompliancePolicy, Contact
 from larcombe_core.db.repository import tenant_repository
 from larcombe_core.g6.replies import handle_reply
@@ -35,6 +35,7 @@ from larcombe_core.g6.unsubscribe import (
     hash_unsubscribe_token,
     issue_unsubscribe_token,
 )
+from larcombe_core.keys import build_field_cipher
 
 TOTP_SETUP_PATTERN = re.compile(r"/auth/totp/setup(?:\?.*)?$")
 RECOVERY_PATTERN = re.compile(r"/auth/recovery-codes(?:\?.*)?$")
@@ -131,6 +132,7 @@ def test_g6_unsubscribe_replies_followups_dns_and_settings(live_app) -> None:
         key_id="e2e-key-1",
         key_version=1,
         web_dir=live_app.web_dir,
+        audit_key=live_app.env["LARCOMBE_AUDIT_KEY"],
     )
     owner_email = f"g6-owner-{uuid.uuid4().hex[:12]}@example.test"
     tenant_slug = f"g6-{uuid.uuid4().hex[:8]}"
@@ -144,7 +146,8 @@ def test_g6_unsubscribe_replies_followups_dns_and_settings(live_app) -> None:
     tenant_id = result["tenant_id"]
 
     engine = create_engine(live_app.admin_database_url)
-    cipher = FieldCipher.from_settings(settings)
+    cipher, audit_ring = build_field_cipher(settings, engine)
+    configure_audit_ring(audit_ring)
 
     def _bind(connection) -> None:
         connection.execute(
@@ -498,6 +501,23 @@ def test_g6_unsubscribe_replies_followups_dns_and_settings(live_app) -> None:
                 "request", lambda req: public_requests.append((req.url, req.resource_type))
             )
 
+            def _assert_public_assets() -> None:
+                """G7: the public page is self-contained under /u/ and uses no /static/ asset."""
+                assert all(url.startswith(base) for url, _kind in public_requests)
+                assert not any(
+                    "/static/" in url for url, _kind in public_requests
+                ), public_requests
+                assert all(
+                    kind in ("document", "stylesheet") for _url, kind in public_requests
+                ), public_requests
+                stylesheets = [
+                    url for url, kind in public_requests if kind == "stylesheet"
+                ]
+                assert stylesheets, public_requests
+                assert all(
+                    "/u/" in url and url.endswith("/theme.css") for url in stylesheets
+                ), stylesheets
+
             response = public_page.goto(f"{base}/u/{valid_token}", wait_until="load")
             assert response is not None and response.status == 200
             assert public_page.locator("main h1").inner_text().strip() == "Stop these emails?"
@@ -510,6 +530,10 @@ def test_g6_unsubscribe_replies_followups_dns_and_settings(live_app) -> None:
             assert public_page.locator("script").count() == 0
             assert public_page.locator("style").count() == 0
             assert public_page.locator("[style]").count() == 0
+            assert public_page.locator('link[rel="stylesheet"]').count() == 1
+            assert public_page.locator('link[data-lc-style="system-default"]').count() == 0
+            assert public_page.locator('link[data-lc-style="custom"]').count() == 0
+            assert public_page.locator("img").count() == 0
             form = public_page.locator('form[data-lc-form="unsubscribe-confirm"]')
             assert form.count() == 1
             assert form.get_attribute("action") == f"/u/{valid_token}"
@@ -523,6 +547,18 @@ def test_g6_unsubscribe_replies_followups_dns_and_settings(live_app) -> None:
                 )
                 == UNSUB_ACCENT_RGB
             )
+            body_bg = public_page.eval_on_selector(
+                "body", "el => getComputedStyle(el).backgroundColor"
+            )
+            assert body_bg not in ("rgba(0, 0, 0, 0)", "transparent")
+            card_style = public_page.eval_on_selector(
+                "main [data-lc-component='card']",
+                "el => { const s = getComputedStyle(el);"
+                " return [s.backgroundColor, s.paddingTop, s.borderRadius]; }",
+            )
+            assert card_style[0] not in ("rgba(0, 0, 0, 0)", "transparent")
+            assert card_style[1] != "0px"
+            assert card_style[2] != "0px"
             assert _public_state() == before_get
             headers = response.headers
             csp = headers.get("content-security-policy", "")
@@ -532,12 +568,7 @@ def test_g6_unsubscribe_replies_followups_dns_and_settings(live_app) -> None:
             assert headers.get("referrer-policy") == "no-referrer"
             assert headers.get("cache-control") == "no-store"
             assert "noindex" in headers.get("x-robots-tag", "")
-            assert all(url.startswith(base) for url, _kind in public_requests)
-            assert all(kind != "script" for _url, kind in public_requests)
-            assert any(
-                url.endswith(f"/u/{valid_token}/theme.css") and kind == "stylesheet"
-                for url, kind in public_requests
-            ), public_requests
+            _assert_public_assets()
             assert not public_errors
             assert not public_console, f"unexpected public console errors: {public_console}"
             theme = public_context.request.get(f"{base}/u/{valid_token}/theme.css")
@@ -562,8 +593,8 @@ def test_g6_unsubscribe_replies_followups_dns_and_settings(live_app) -> None:
             assert after_post[0] >= 1
             assert after_post[1] == 1
             assert after_post[2] is True
-            assert all(url.startswith(base) for url, _kind in public_requests)
-            assert all(kind != "script" for _url, kind in public_requests)
+            assert public_page.locator('link[rel="stylesheet"]').count() == 1
+            _assert_public_assets()
 
             # A second POST is harmless and reports "already unsubscribed".
             second = public_context.request.post(f"{base}/u/{valid_token}", form={})
@@ -579,6 +610,7 @@ def test_g6_unsubscribe_replies_followups_dns_and_settings(live_app) -> None:
             assert revisit is not None and revisit.status == 200
             assert public_page.locator("main h1").inner_text().strip() == "Stop these emails?"
             assert "c***@gamma.test" in public_page.locator("main").inner_text()
+            _assert_public_assets()
             assert _public_state() == second_state
 
             # Invalid, expired and malformed tokens are generic and reveal no tenant data.
@@ -593,9 +625,33 @@ def test_g6_unsubscribe_replies_followups_dns_and_settings(live_app) -> None:
                 bad_text = public_page.locator("main").inner_text()
                 assert UNSUB_DISPLAY_NAME not in bad_text
                 assert "c***@gamma.test" not in bad_text
-                assert public_page.locator('link[data-lc-style="tenant-theme"]').count() == 0
+                assert public_page.locator('link[rel="stylesheet"]').count() == 1
+                bad_theme = public_page.locator('link[data-lc-style="tenant-theme"]')
+                assert bad_theme.count() == 1
+                bad_href = bad_theme.get_attribute("href") or ""
+                assert bad_href.endswith(f"/u/{candidate}/theme.css"), bad_href
+                assert public_page.locator('link[data-lc-style="system-default"]').count() == 0
+                assert public_page.locator("img").count() == 0
                 assert public_page.locator("script").count() == 0
+                assert "style-src 'self'" in bad_response.headers.get(
+                    "content-security-policy", ""
+                )
+                bad_color = public_page.eval_on_selector(
+                    "main h1", "el => getComputedStyle(el).color"
+                )
+                assert bad_color != UNSUB_ACCENT_RGB
+                bad_card_bg = public_page.eval_on_selector(
+                    "main [data-lc-component='card']",
+                    "el => getComputedStyle(el).backgroundColor",
+                )
+                assert bad_card_bg not in ("rgba(0, 0, 0, 0)", "transparent")
+                _assert_public_assets()
             assert not public_errors
+            assert not [
+                message
+                for message in public_console
+                if "Content Security Policy" in message
+            ], public_console
 
             # ---- Seed replies through the real G6 service: positive, opt-out, quarantine
             idem = uuid.uuid4().hex[:10]

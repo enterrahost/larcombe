@@ -1,0 +1,22 @@
+# Encrypted Larcombe database backup, daily at 02:15 UTC by default.
+# BACKUP_TIME_UTC in backup.env documents the configured schedule. To change
+# it on a host, run deploy/larcombe-install-backup-timer.sh (optionally with
+# HH:MM, or it reads BACKUP_TIME_UTC from backup.env); it writes
+# /etc/systemd/system/larcombe-backup.timer.d/10-time.conf with
+# `OnCalendar=*-*-* HH:MM:00 UTC`, runs daemon-reload and restarts the timer.
+# A 6-hourly schedule may be added the same way; keep the doctor freshness
+# threshold consistent with the chosen cadence.
+
+[Unit]
+Description=Run the Larcombe encrypted backup daily
+Documentation=https://github.com/enterrahost/larcombe
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+Persistent=true
+RandomizedDelaySec=15m
+AccuracySec=1m
+Unit=larcombe-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -31,7 +31,9 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"%(prog)s {__version__}",
     )
     subparsers = parser.add_subparsers(dest="command", metavar="<command>")
-    subparsers.add_parser("doctor", help="Check the local installation.")
+    doctor_parser = subparsers.add_parser("doctor", help="Read-only G7 control-plane checks.")
+    doctor_parser.add_argument("--json", action="store_true", dest="as_json")
+    doctor_parser.add_argument("--strict", action="store_true")
     admin_parser = subparsers.add_parser("admin", help="Privileged administration commands.")
     admin_sub = admin_parser.add_subparsers(dest="admin_command", metavar="<command>")
     bootstrap_parser = admin_sub.add_parser(
@@ -94,6 +96,44 @@ def build_parser() -> argparse.ArgumentParser:
     dns_check.add_argument("--domain", required=True)
     dns_check.add_argument("--selector", required=True)
     dns_check.add_argument("--json", action="store_true", dest="as_json")
+    audit_parser = subparsers.add_parser("audit", help="Audit chain init/verify/export/anchor.")
+    audit_sub = audit_parser.add_subparsers(dest="audit_command", metavar="<command>")
+    audit_init = audit_sub.add_parser(
+        "init", help="One-way backfill/initialize existing audit rows."
+    )
+    audit_init.add_argument("--all", action="store_true")
+    audit_init.add_argument("--tenant", default=None, help=argparse.SUPPRESS)
+    audit_verify = audit_sub.add_parser("verify", help="Verify audit chains.")
+    audit_verify.add_argument("--tenant", default=None)
+    audit_verify.add_argument("--global", action="store_true", dest="global_")
+    audit_verify.add_argument("--all", action="store_true")
+    audit_verify.add_argument("--anchor-file", default=None)
+    audit_verify.add_argument("--require-head", action="store_true")
+    audit_verify.add_argument("--allow-unchained", action="store_true")
+    audit_verify.add_argument("--json", action="store_true", dest="as_json")
+    audit_verify.add_argument("--strict", action="store_true")
+    audit_export = audit_sub.add_parser("export", help="Export an audit chain as JSONL.")
+    audit_export.add_argument("--tenant", default=None)
+    audit_export.add_argument("--global", action="store_true", dest="global_")
+    audit_export.add_argument("--all", action="store_true")
+    audit_export.add_argument("--format", default="jsonl")
+    audit_export.add_argument("--output", default=None)
+    audit_anchor = audit_sub.add_parser("anchor", help="Write an external audit anchor.")
+    audit_anchor.add_argument("--tenant", default=None)
+    audit_anchor.add_argument("--global", action="store_true", dest="global_")
+    audit_anchor.add_argument("--all", action="store_true")
+    audit_anchor.add_argument("--output", required=True)
+    keys_parser = subparsers.add_parser("keys", help="Tenant DEK provisioning and rotation.")
+    keys_sub = keys_parser.add_subparsers(dest="keys_command", metavar="<command>")
+    keys_init = keys_sub.add_parser("init", help="Create active tenant DEK(s) if absent.")
+    keys_init.add_argument("--tenant", default=None)
+    keys_init.add_argument("--all", action="store_true")
+    keys_rotate = keys_sub.add_parser("rotate", help="Rotate tenant DEK(s) and mutable rows.")
+    keys_rotate.add_argument("--tenant", default=None)
+    keys_rotate.add_argument("--all", action="store_true")
+    keys_rotate.add_argument("--dry-run", action="store_true")
+    keys_rotate.add_argument("--resume", action="store_true")
+    keys_rotate.add_argument("--batch", type=int, default=100)
     return parser
 
 
@@ -334,8 +374,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "doctor":
-        print(DOCTOR_PLACEHOLDER)
-        return 0
+        from larcombe_core.doctor import run_doctor
+
+        return run_doctor(as_json=bool(args.as_json), strict=bool(args.strict))
+    if args.command == "audit":
+        from larcombe_core.g7_cli import cmd_audit
+
+        return cmd_audit(args)
+    if args.command == "keys":
+        from larcombe_core.g7_cli import cmd_keys
+
+        return cmd_keys(args)
     if args.command == "admin":
         if args.admin_command == "bootstrap":
             from larcombe_core.auth.bootstrap import bootstrap
@@ -388,9 +437,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         from larcombe_core import clock
         from larcombe_core.config import Settings
-        from larcombe_core.crypto import FieldCipher
         from larcombe_core.db.runtime_role import assert_runtime_role
         from larcombe_core.g5.dispatch import dispatch_once
+        from larcombe_core.keys import build_field_cipher
 
         try:
             settings = Settings()
@@ -398,7 +447,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise RuntimeError("LARCOMBE_DATABASE_URL is required for dispatch")
             engine = create_engine(settings.database_url)
             assert_runtime_role(engine)
-            cipher = FieldCipher.from_settings(settings)
+            cipher, audit_ring = build_field_cipher(settings, engine)
+            if audit_ring is None:
+                raise RuntimeError("LARCOMBE_AUDIT_KEY is required for dispatch")
+            from larcombe_core.audit_chain import configure_audit_ring
+
+            configure_audit_ring(audit_ring)
         except (ValueError, RuntimeError) as exc:
             if "engine" in locals():
                 engine.dispose()

@@ -28,6 +28,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from larcombe_core import clock, g3
 from larcombe_core.audit import write_audit
+from larcombe_core.audit_chain import configure_audit_ring
 from larcombe_core.auth import passkey as passkey_lib
 from larcombe_core.auth import recovery, totp
 from larcombe_core.auth.invites import resolve_invite, resolve_invite_by_id
@@ -1033,13 +1034,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = load_runtime_config(resolved)
     if not resolved.database_url:
         raise ValueError("LARCOMBE_DATABASE_URL (or DATABASE_URL) is required for the runtime app")
-    cipher = FieldCipher.from_settings(resolved)
     engine = create_engine(resolved.database_url)
     try:
         assert_runtime_role(engine)
     except Exception:
         engine.dispose()
         raise
+    from larcombe_core.keys import build_field_cipher
+
+    cipher, audit_ring = build_field_cipher(resolved, engine)
+    if audit_ring is None:
+        engine.dispose()
+        raise RuntimeError("LARCOMBE_AUDIT_KEY is required for the runtime app")
+    configure_audit_ring(audit_ring)
     app = FastAPI(
         root_path=cfg.root_path,
         docs_url=None,

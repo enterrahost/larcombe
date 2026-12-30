@@ -4,7 +4,6 @@
 {% block content %}
 <div data-lc-component="public-shell">
   <section data-lc-component="card" data-lc-variant="auth" data-lc-unsubscribe>
-    {% if logo_url %}<p data-lc-component="public-logo"><img src="{{ logo_url }}" alt="{{ tenant_display_name or '' }}" width="140"></p>{% endif %}
     <p data-lc-component="eyebrow">Email preferences</p>
     {% if unsubscribed %}
     <h1 data-lc-component="heading" data-lc-level="1">You have been unsubscribed</h1>

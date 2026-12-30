@@ -108,6 +108,7 @@ def live_app(e2e_database: None) -> LiveApp:
             "LARCOMBE_BLIND_INDEX_KEY": blind_index_key,
             "LARCOMBE_KEY_ID": "e2e-key-1",
             "LARCOMBE_KEY_VERSION": "1",
+            "LARCOMBE_AUDIT_KEY": base64.b64encode(b"9" * 32).decode("ascii"),
             "ADMIN_ALLOWED_IPS": "127.0.0.1/32,::1/128",
             "TRUSTED_PROXY_IPS": "",
         }

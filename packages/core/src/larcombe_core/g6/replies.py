@@ -379,7 +379,8 @@ def _ensure_follow_up(
                         rendered.letter_body, table="messages", column="body_enc",
                         row_id=follow_message_id,
                     ),
-                    key_id=cipher.key_id, key_version=cipher.key_version,
+                    key_id=cipher.key_metadata(repo.tenant_id)[0],
+                    key_version=cipher.key_metadata(repo.tenant_id)[1],
                     sending_domain=tenant.sending_domains[0] if tenant.sending_domains else None,
                     scheduled_at=now, attempt_count=0, approved_by=None, approved_at=None,
                     error=None,
@@ -604,7 +605,8 @@ def handle_reply(
         subject_enc=repo._encrypt(
             data["subject"], table="reply_events", column="subject_enc", row_id=reply_id
         ),
-        key_id=cipher.key_id, key_version=cipher.key_version,
+        key_id=cipher.key_metadata(repo.tenant_id)[0],
+        key_version=cipher.key_metadata(repo.tenant_id)[1],
         headers_json=dict(data["headers"]),
         classification_json=classification.as_dict(),
         evidence_ref=evidence_ref, provider_message_id=provider,

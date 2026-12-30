@@ -234,8 +234,8 @@ class TenantScopedRepository:
                 else self.resolve_claim_recipient_key(normalised)
             ),
             country=country,
-            key_id=self.cipher.key_id,
-            key_version=self.cipher.key_version,
+            key_id=self.cipher.key_metadata(self.tenant_id)[0],
+            key_version=self.cipher.key_metadata(self.tenant_id)[1],
         )
         return self.add(contact)
 
@@ -334,8 +334,8 @@ class TenantScopedRepository:
             body_enc=self._encrypt(
                 body, table="messages", column="body_enc", row_id=message_id
             ),
-            key_id=self.cipher.key_id,
-            key_version=self.cipher.key_version,
+            key_id=self.cipher.key_metadata(self.tenant_id)[0],
+            key_version=self.cipher.key_metadata(self.tenant_id)[1],
             sending_domain=sending_domain,
         )
         return self.add(message)
@@ -365,8 +365,8 @@ class TenantScopedRepository:
             body_enc=self._encrypt(
                 body, table="reply_events", column="body_enc", row_id=reply_id
             ),
-            key_id=self.cipher.key_id,
-            key_version=self.cipher.key_version,
+            key_id=self.cipher.key_metadata(self.tenant_id)[0],
+            key_version=self.cipher.key_metadata(self.tenant_id)[1],
             headers_json=headers_json,
             evidence_ref=evidence_ref,
             provider_message_id=provider_message_id,

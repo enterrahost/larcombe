@@ -1,0 +1,211 @@
+# /etc/nginx/snippets/larcombe-staging.conf  (included by the canonical host's
+# existing server block; Larcombe-only, additive). Public-safe template:
+# replace the commented allow placeholders with owner-supplied admin and
+# worker egress CIDRs on the host; never commit real addresses.
+#
+# Shared-host rules: back up the old snippet, run `nginx -t`, reload only
+# (never restart), and keep a timed automatic revert while testing.
+# The real visitor address must already be restored by the Cloudflare real-IP
+# config (CF-Connecting-IP). Overwrite X-Forwarded-For with $remote_addr so a
+# client cannot poison the app's trusted-proxy parse. Only nginx (loopback) is
+# trusted by the app.
+
+location = /larcombe {
+    return 301 https://$host/larcombe/;
+}
+
+# 1. Public unsubscribe capability: the only public application surface.
+#    GET/POST only; nginx rate-limit/body cap; preserve the app's CSP,
+#    Referrer-Policy: no-referrer, Cache-Control: no-store and robot headers.
+#    Public styling/logo assets must be served under /u/ (never /static/).
+#    Strip the /larcombe prefix in proxy_pass: PortalMiddleware checks
+#    request.url.path before routing and exempts only /u/, /static/,
+#    /api/v1/ and /healthz, so upstream must see /u/<token> (not
+#    /larcombe/u/<token>, which would be refused by the portal IP gate).
+#    Headers are hidden from the upstream and re-added at location level, so
+#    shared-vhost server-level add_header directives cannot duplicate, drop
+#    or widen them. Content-Security-Policy is selected by upstream content
+#    type through $larcombe_u_csp (defined in larcombe-limits.conf): HTML
+#    pages and nginx-generated 429/error responses get the public page CSP;
+#    text/css (/u/<token>/theme.css) gets the app's stricter "default-src
+#    'none'". The app's theme.css response omits nosniff/frame headers, so
+#    nginx adds nosniff and frame-deny uniformly as extra hardening. Verify
+#    the installed vhost on the host after reload with the smoke curl checks
+#    (do not assume).
+location ^~ /larcombe/u/ {
+    allow all;
+    limit_except GET POST {
+        deny all;
+    }
+    limit_req zone=larcombe_u burst=10 nodelay;
+    limit_req_status 429;
+    client_max_body_size 16k;
+    client_body_timeout 10s;
+    # Strip /larcombe: upstream must see /u/<token> so the public middleware
+    # exemption applies and the route matches.
+    proxy_pass http://127.0.0.1:8000/u/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Prefix /larcombe;
+    proxy_set_header Connection "";
+    proxy_redirect off;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_cache off;
+    proxy_hide_header Content-Security-Policy;
+    proxy_hide_header Referrer-Policy;
+    proxy_hide_header Cache-Control;
+    proxy_hide_header X-Robots-Tag;
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header X-Frame-Options;
+    add_header Content-Security-Policy $larcombe_u_csp always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Cache-Control "no-store" always;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    proxy_connect_timeout 5s;
+    proxy_send_timeout 15s;
+    proxy_read_timeout 15s;
+    error_page 502 503 504 =503 /larcombe-maintenance.html;
+}
+
+# 2. Authenticated portal static assets: admin/loopback only. Strip the
+#    /larcombe prefix so upstream sees /static/...; PortalMiddleware exempts
+#    /static/ by raw path, and the app's StaticFiles mount is /static.
+location ^~ /larcombe/static/ {
+    # allow <ADMIN_IPV4_OR_CIDR>;
+    # allow <ADMIN_IPV6_OR_CIDR>;
+    allow 127.0.0.1;
+    allow ::1;
+    deny all;
+    limit_except GET HEAD {
+        deny all;
+    }
+    proxy_pass http://127.0.0.1:8000/static/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Prefix /larcombe;
+    proxy_set_header Connection "";
+    proxy_redirect off;
+    proxy_cache off;
+    proxy_hide_header Cache-Control;
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    add_header Cache-Control "no-store" always;
+    error_page 502 503 504 =503 /larcombe-maintenance.html;
+}
+
+# 3. Minimal health endpoint: admin/loopback only. External monitoring must be
+#    on the allowlist.
+location = /larcombe/healthz {
+    # allow <ADMIN_IPV4_OR_CIDR>;
+    # allow <ADMIN_IPV6_OR_CIDR>;
+    allow 127.0.0.1;
+    allow ::1;
+    deny all;
+    limit_except GET HEAD {
+        deny all;
+    }
+    proxy_pass http://127.0.0.1:8000/healthz;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Connection "";
+    proxy_redirect off;
+    proxy_cache off;
+}
+
+# 4. Tenant Sender App worker API: NOT public. Allow only admin and
+#    operator-supplied worker egress CIDRs (plus loopback for staging tests).
+#    Authentication remains the worker bearer token and per-token tenant IP
+#    allowlist; app body cap is 64 KiB.
+location ^~ /larcombe/api/v1/ {
+    # allow <ADMIN_IPV4_OR_CIDR>;
+    # allow <ADMIN_IPV6_OR_CIDR>;
+    # allow <WORKER_EGRESS_IPV4_OR_CIDR>;
+    # allow <WORKER_EGRESS_IPV6_OR_CIDR>;
+    allow 127.0.0.1;
+    allow ::1;
+    deny all;
+    limit_except GET POST {
+        deny all;
+    }
+    client_max_body_size 128k;
+    proxy_pass http://127.0.0.1:8000/api/v1/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Prefix /larcombe;
+    proxy_set_header Connection "";
+    proxy_redirect off;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_cache off;
+    proxy_connect_timeout 5s;
+    proxy_send_timeout 60s;
+    proxy_read_timeout 60s;
+    error_page 502 503 504 =503 /larcombe-maintenance.html;
+}
+
+# 5. Portal and every other Larcombe path: admin/loopback allowlist only.
+#    Mirror the same admin CIDRs in ADMIN_ALLOWED_IPS in app.env.
+#    The location-level add_header block below prevents shared server-level
+#    headers from being inherited/duplicated; the app's CSP, Referrer-Policy
+#    (same-origin for the portal), nosniff and frame headers pass through.
+location ^~ /larcombe/ {
+    # allow <ADMIN_IPV4_OR_CIDR>;
+    # allow <ADMIN_IPV6_OR_CIDR>;
+    allow 127.0.0.1;
+    allow ::1;
+    deny all;
+    proxy_pass http://127.0.0.1:8000/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Prefix /larcombe;
+    proxy_set_header Connection "";
+    proxy_redirect off;
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_cache off;
+    proxy_connect_timeout 5s;
+    proxy_send_timeout 60s;
+    proxy_read_timeout 60s;
+    proxy_hide_header X-Robots-Tag;
+    proxy_hide_header Cache-Control;
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    add_header Cache-Control "no-store" always;
+    error_page 502 503 504 =503 /larcombe-maintenance.html;
+}
+
+location = /larcombe-maintenance.html {
+    internal;
+    # Replace with the host's web-root maintenance page path.
+    alias <WEBROOT>/larcombe/maintenance.html;
+    default_type text/html;
+    add_header Cache-Control "no-store" always;
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+}
+
+# HSTS is set for the Larcombe host only when Larcombe owns the hostname (all
+# paths on it are HTTPS) or the owner confirms every co-hosted path is HTTPS;
+# otherwise a host-wide HSTS header could break co-hosted HTTP sites. Use a
+# location-level add_header block for Larcombe locations if needed, and test
+# that the app's CSP/Referrer-Policy/Cache-Control/X-Robots-Tag are not
+# duplicated or widened.

@@ -28,6 +28,7 @@ def test_dev_seed_creates_no_policy_and_is_tenant_scoped(
     env["TEST_DATABASE_URL"] = test_db_url
     env["LARCOMBE_MASTER_KEY"] = base64.b64encode(b"m" * 32).decode()
     env["LARCOMBE_BLIND_INDEX_KEY"] = base64.b64encode(b"b" * 32).decode()
+    env["LARCOMBE_ORIGIN"] = "http://localhost:8000"
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "dev_seed.py")],
         capture_output=True,
