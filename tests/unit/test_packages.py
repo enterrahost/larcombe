@@ -62,5 +62,7 @@ def test_license_and_notice_exist() -> None:
 def test_readme_attributes_sellbird_as_design_reference() -> None:
     """The README records the SellBird prior-art attribution and code boundary."""
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert "SellBird" in readme
-    assert "not copied" in readme.lower()
+    lowered = readme.lower()
+    assert "sellbird" in lowered
+    assert "no sellbird code is copied" in lowered or "not copied" in lowered
+    assert "not a fork" in lowered

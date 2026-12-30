@@ -67,6 +67,9 @@ jobs:
       - name: Secret scan
         run: python3 deploy/secret-scan.py
 
+      - name: Licence scan
+        run: uv run python deploy/license-scan.py
+
       - name: Dependency vulnerability audit
         # Fails on any known vulnerability in the environment. A network or
         # registry failure is a failed step, never treated as clean.
@@ -96,5 +99,5 @@ jobs:
       - name: Install Playwright Chromium
         run: uv run playwright install --with-deps chromium
 
-      - name: Test
-        run: uv run pytest -q
+      - name: Test with coverage
+        run: uv run pytest -q --cov=larcombe_core --cov-report=term-missing

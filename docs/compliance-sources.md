@@ -1,6 +1,7 @@
 # Compliance sources — laws, regulations and regulator guidance
 
 **Checked:** 2026-12-29
+**G6 documentation review:** 2026-12-30 — no URL changes; module `accessed_at` dates remain 2026-12-29 and the FTC guide browser note is 2026-12-30. R4–R6 and G6 reply/unsubscribe caveats are recorded below.
 **Purpose:** the authoritative references each compliance module must cite. Every module rule must trace to one of these (or to a more recent official source it declares, with a date). This is a reference list, **not legal advice**.
 **Used by:** `compliance-can-spam`, `compliance-popia`; also `docs/superpowers/specs/2026-12-29-compliance-module-contract.md` (§4.1 Sources & citations).
 
@@ -23,10 +24,11 @@
 
 - **One approach only.** s.69(2): may approach a data subject once to request consent, only if they have not previously withheld it. Module: `ledger_one_shot` keyed per sending entity/company/channel, atomic claim; second attempt refused; consent request only (`kind=consent_request`).
 - **Opt-out is not consent.** Reg 6 (amended 2025): opt-out does not constitute s.69(2) consent. Module: silence/opt-out/OOO never become consent; only a positive reply creates a consent record with evidence.
-- **Sent = never-mail until positive reply.** Our conservative product rule (stricter than the statutory minimum) implementing the one-approach limit: the first sent request makes the recipient `never_mail` for that sending entity; only a positive reply moves to `consented`.
+- **Sent = liftable hold until positive reply.** Our conservative product rule (stricter than the statutory minimum) implementing the one-approach limit: the first sent request creates a liftable exact-email `ledger_send_hold` (post-send "never-mail" in the product wording) for that sending entity; only a genuine matched positive reply lifts it and records exact-email consent under `goods/services described in the approved consent request`. Permanent `ledger_never_mail` from a negative reply, opt-out or unsubscribe is distinct and is never overridden by a later positive reply. See ADR 0006/0008 and the revised `docs/popia-reply-lifecycle.md`.
 - **Content must be a request, not a pitch.** s.69(2) consent request + Form 4 elements + Reg 6 manner: module `content_guard` requires identity, what is being requested, a clear way to respond, opt-out line; rejects sales copy, prices, offers, links, feature lists, urgency (our conservative interpretation — see POPIA design spec).
 - **No downgrade.** A POPIA-marked address is permanently POPIA for that tenant/sending entity (product rule, not a statutory phrase); module `sticky_mark="popia"` + core cross-policy block.
 - **Identity / stop mechanism.** s.69(4): each marketing communication identifies the sender and provides an address/contact to request cessation. Module footer requirements.
+- **R5 — POPIA consent request is reply-only.** A POPIA `consent_request` must not contain URLs/links of any kind; a configured `opt_out_line` containing a URL fails the content guard (`link_not_allowed`/`opt_out_line_has_url`). The request uses the reply-based opt-out line. POPIA `follow_up`/`reply` may include a module-permitted unsubscribe link where the template places it, but the reply-based opt-out line remains required; there is no auto-appended POPIA link.
 - **Broader POPIA duties** (lawful processing s.11, minimality, retention, security, data-subject rights s.23–24, notification s.18) are platform/operator duties outside the module's per-message decision — see project plan and tenant requirements. The module is not a POPIA compliance certificate.
 
 ---
@@ -42,14 +44,14 @@
 **How the module maps to the law** (15 U.S.C. § 7704)
 
 - Accurate header information and non-deceptive subject lines → content guard rejects deceptive "re:"/"fwd:" and similar; sender identity must be true.
-- Identify the message as an advertisement (with the limited exception where the recipient gave prior affirmative consent) → **not enforced by the G4 module**: there is no advertisement-label policy field yet; this is a known gap recorded in ADR 0006 (R6) for legal review and a future contract policy-schema change.
+- Identify the message as an advertisement (with the limited exception where the recipient gave prior affirmative consent) → **R6: not enforced by the module**: there is no advertisement-label policy field yet; this is a known gap recorded in ADR 0006 (R6) for legal review and a future contract policy-schema change.
 - Include a valid physical postal address → required from policy config (`postal_address` in every cold message).
-- Clear and conspicuous notice of the opportunity to opt out and a working mechanism → opt-out line (reply-based) and optional unsubscribe link.
+- Clear and conspicuous notice of the opportunity to opt out and a working mechanism → configured opt-out line (reply-based) **and**, for G6 first-party CAN-SPAM `sequence`, `follow_up` and `reply`, a module-required unsubscribe link with wording `Unsubscribe: {url}`. The link is rendered from an opaque unsubscribe token; the payload must contain no PII. Both the link and reply-based mechanism must remain functional.
 - Honor an opt-out within 10 business days → core sets permanent `never_mail` immediately on opt-out (stricter than 10 days).
 - Monitor/ensure compliance when others send on your behalf → operator duty documented, not a message check.
 - Module default is permissive for the first contact (CAN-SPAM is opt-out based); sequences may continue until reply/opt-out. `strictness=10`, `sticky_mark=None`.
 
-> CAN-SPAM also requires a functioning unsubscribe mechanism that remains in effect; the reply-based `compliance.opt_out_line` (default "Not interested? Just let me know and I won't email you again.") satisfies the notice; the optional link adds the mechanism. Keep both configurable and tested.
+> CAN-SPAM also requires a functioning unsubscribe mechanism that remains in effect. The G6 first-party module requires the module-controlled unsubscribe link for CAN-SPAM campaign messages (sequence/follow-up/reply) and the configured reply opt-out line remains required; both are configurable/tested and must keep working for previously sent mail. This is a product guardrail, not a legal opinion; counsel must confirm wording, duration and any transactional exemption before commercial use. See R6 for the still-open advertisement-label gap.
 
 ---
 
@@ -85,3 +87,14 @@ A module must carry its own official sources; the following are only starting po
 - Confirm the module's interpretation against regulator guidance (or local counsel).
 - Keep the "not legal advice" language in the module metadata and UI.
 - Re-check sources at each module release; log `accessed_at` in the `sources` data.
+
+## 6. Reconciliation and legal-review caveats (R4–R6 and G6)
+
+These are product/compliance limitations and interpretation notes, **not legal advice**. Counsel must review them before commercial use; the legal drafts in `docs/legal/` reference them.
+
+- **R4 — pre-POPIA CAN-SPAM history.** CAN-SPAM sends made before a list/contact moves to a POPIA policy do not populate the POPIA one-shot ledger. A first POPIA `consent_request` remains possible subject to the other checks (permanent suppression, hold, one-shot and sticky-mark checks). This is a known conservative limitation of the ledger design; legal review is required.
+- **R5 — POPIA consent-request opt-out.** POPIA `consent_request` is reply-only: no URL or link is permitted in the message, and a configured opt-out line containing a URL fails the guard. POPIA `follow_up`/`reply` may include a module-permitted unsubscribe link, but the reply opt-out line is always required. `docs/legal/` drafts reflect this.
+- **R6 — CAN-SPAM advertisement label.** The CAN-SPAM policy configuration has no advertisement-label field at G4–G8 and the module does not enforce an advertisement label. This gap is documented for legal review before commercial use; it is not cured by the unsubscribe link or footer.
+- **G6 replies/unsubscribe.** POPIA post-send "never-mail" is the liftable `ledger_send_hold`, not permanent `ledger_never_mail`; permanent suppression from negative/opt-out/unsubscribe is never overridden by a later positive reply. Unsubscribe links use opaque server-recorded tokens (no raw email/PII in URLs), GET is confirmation-only and POST records permanent never-mail for the email and corporate company scope; opt-out is accepted even from suspended/terminated tenants. DNS checks are diagnostics, not a compliance certificate; hold mode is an explicit tenant opt-in and warning mode is the default. These are product rules, not legal advice.
+- **Follow-up scope.** POPIA follow-up drafts require a matched positive reply, successful engine consent, an existing exact-email contact, source-list membership and a valid pinned policy/list; there is no automatic contact/list-add and no auto-send. Scope conformance (goods/services described in the approved consent request) remains an operator/legal judgment; no `outside_consent_scope` deterministic code is asserted at G6.
+- **Source access dates and verification.** Source URLs above were not changed in this review. The module source entries and `accessed_at` dates are authoritative for the installed modules; the FTC guide browser note is dated 2026-12-30. A maintainer must re-check each official link and the current consolidated law/regulation at every module release; do not treat a listed link as a legal conclusion. No legal certification is given by the platform or its compliance modules.

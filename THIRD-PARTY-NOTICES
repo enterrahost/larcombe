@@ -17,24 +17,21 @@ open-source outreach platform. It is a design reference only. No SellBird code
 is copied, vendored or distributed in this repository, and SellBird is not a
 dependency of Larcombe or any of its packages. See `NOTICE`.
 
-## Dev and tooling dependencies at G0
+## v0.1.0-internal dependency notice
 
-At G0 every Larcombe package declares no runtime dependencies
-(`dependencies = []`). FastAPI, SQLAlchemy, Alembic, pytest and ruff are
-installed from the workspace root's development dependency group as the
-tooling and placeholder set listed in the implementation plan. They are not
-runtime direct dependencies at this gate:
+At the `v0.1.0-internal` release the workspace declares runtime and
+development dependencies in `pyproject.toml` and the package
+`pyproject.toml` files (including the core API/portal, compliance and
+Sender App packages). Direct and transitive licences are checked
+deterministically against the installed environment by
+`deploy/license-scan.py`, which is run in CI and reported in
+`CHANGELOG.md` / `docs/checkpoints-log.md`.
 
-| Project | Role at G0 | Declared licence |
-|---|---|---|
-| FastAPI | web API framework (dev/tooling placeholder) | MIT |
-| SQLAlchemy | database toolkit and ORM (dev/tooling placeholder) | MIT |
-| Alembic | database migrations (dev/tooling placeholder) | MIT |
-| pytest | test runner (dev tooling) | MIT |
-| ruff | linter and formatter (dev tooling) | MIT |
-
-Transitive dependencies of these projects are not enumerated here. Later
-gates add runtime dependencies (for example psycopg, pydantic, uvicorn,
-cryptography, WebAuthn and email libraries); this file and the release
-licence scan are updated as they land. A dependency shared with SellBird is
-governed by that library's own licence, not by SellBird's AGPL licence.
+At the G8 release scan the locked environment contained 59 distributions:
+56 permissive (for example MIT, BSD, Apache-2.0, ISC and PSF-family
+licences), 3 marked review-ok with their own obligations (certifi,
+MPL-2.0; psycopg and psycopg-binary, LGPL-3.0-only), and 0 disallowed or
+unknown. Names and licences are those declared by the upstream packages and
+must be re-checked by the release scan; this notice is not legal advice.
+A dependency shared with SellBird is governed by that library's own
+licence, not by SellBird's AGPL-3.0-only licence.

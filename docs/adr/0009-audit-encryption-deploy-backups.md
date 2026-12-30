@@ -984,12 +984,15 @@ worker routes beyond the app's own limits. Proxy headers for Larcombe:
   `X-Robots-Tag: noindex, nofollow`, `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY`); the portal hides and re-adds
   `Cache-Control`/`X-Robots-Tag` while the app's CSP and referrer policy pass
-  through. The deployment smoke test checks the public `/u/` and portal
-  headers. Residual limitation: because the `/u/` location re-adds the HTML
-  CSP for every response under it, non-HTML responses such as the token
-  theme CSS and rate-limited responses receive the HTML CSP rather than the
-  app's narrower `default-src 'none'`; that does not widen the HTML page
-  policy and is recorded as accepted residual behavior.
+  through. The `/u/` location selects its CSP by upstream content type
+  through the `$larcombe_u_csp` map defined with the rate-limit zone in
+  `larcombe-limits.conf` (installed alongside the snippet): HTML pages and
+  nginx-generated 429/error responses (no upstream content type) get the
+  public page CSP above, while `text/css` (theme CSS) gets `default-src
+  'none'`. The app's theme CSS response omits nosniff/frame headers, so
+  nginx adds nosniff and frame-deny uniformly. The deployment smoke test
+  checks the public `/u/` page and theme CSS headers plus the portal
+  headers.
 - HSTS is set for the Larcombe host only if Larcombe owns the hostname (all
   paths on it are HTTPS) or the product owner confirms co-hosted paths are
   all HTTPS; a host-wide HSTS on a shared HTTP site would break co-hosted
@@ -1311,12 +1314,15 @@ Behaviour:
    already in `BACKUP_LOCAL_DIR`; for `rsync`/`scp`/`sftp`, use the
    configured username/auth key (optional password only via the safe
    helper), copy atomically to the remote path, verify the remote SHA-256
-   and write a success marker. `rsync`/`scp` run a remote
-   `sha256sum -c` over the uploaded ciphertext; `sftp` cannot run a remote
-   command and instead uploads the checksum file and compares it after
-   retrieval (accepted residual limitation: it does not independently hash
-   the remote ciphertext — operators needing that should use rsync/scp or
-   verify separately). A non-zero copy/verification leaves the local backup
+   and write a success marker. `rsync`/`scp` run a remote `sha256sum -c`
+   over the uploaded ciphertext. `sftp` has no remote command execution: it
+   uploads the archive, checksum file and marker, then fetches the checksum
+   file back and compares it, and fetches the uploaded archive back and
+   hashes the fetched bytes locally against the expected SHA-256 (so the
+   actual remote artifact is verified, at the cost of downloading it again;
+   the fetched copy is removed after verification). The remote status is
+   recorded as verified only after these checks pass. A non-zero
+   copy/verification leaves the local backup
    but marks the remote copy failed and invokes the alert hook; the backup
    is not "green" until remote verification succeeds. An optional
    `BACKUP_OFFHOST_CMD` may perform a customer-specific equivalent with the
@@ -1517,10 +1523,10 @@ G7 adds a security matrix test suite and CI checks:
    mount and is admin/loopback-only (a prefixed `/u/` path fails the app's
    `/u/` allowlist exemption; a stripped `/static/` path returns 404).
    The `/u/` location-level header block preserves the
-   HTML CSP/no-referrer/no-store/robots/nosniff/frame-deny values; check the
-   known residual that non-HTML `/u/` responses (theme CSS, rate-limited
-   responses) receive that HTML CSP rather than the app's narrower
-   `default-src 'none'`.
+   HTML CSP/no-referrer/no-store/robots/nosniff/frame-deny values; the
+   content-type `$larcombe_u_csp` map keeps `default-src 'none'` for theme
+   CSS while HTML and nginx-generated error/429 responses get the public
+   page CSP.
 5. **Rate limits and uploads**: public/IP/token/login/step-up limits; body
    caps; custom CSS size; file import/upload limits; no unbounded temporary
    file or plaintext dump path.
@@ -1728,8 +1734,9 @@ Decisions frozen here:
 4. GPG backup encryption on the reference host; root-disk work dirs (not
    `/tmp`); custom-format `pg_dump` as `larcombe_backup`; atomic encrypted
    file + manifest + keyless anchor; configurable local customer folder or
-   remote rsync/scp/sftp destination verified before success (with the
-   documented sftp hash-check limitation); configurable retention/copies,
+   remote rsync/scp/sftp destination verified before success (sftp verifies
+   by fetching the uploaded artifact back and hashing it locally, at the
+   cost of an extra download); configurable retention/copies,
    backup time/type; default daily 02:15 UTC timer; restore only to a fresh
    `larcombe_restore_*` DB owned by `larcombe_backup` with
    `pg_restore --no-owner`, decrypting once to a 0600 work file under a
@@ -1745,7 +1752,9 @@ Decisions frozen here:
    prefix (upstream `/u/...`, etc.); `^~ <ROOT>/static/` preserves it for
    the StaticFiles mount and is admin/loopback-only (a stripped static path
    returns 404). The `/u/` location-level header block preserves the HTML
-   CSP/no-referrer/no-store/robots/nosniff/frame-deny values.
+   CSP/no-referrer/no-store/robots/nosniff/frame-deny values, with the
+   content-type `$larcombe_u_csp` map giving theme CSS `default-src 'none'`
+   and HTML/429 responses the public page CSP.
 6. Public-safe SECURITY/runbook and security matrix; no real secrets in tests
    or docs.
 7. `larcombe audit anchor` and `export` are keyless; `init` and `verify`
@@ -1778,16 +1787,19 @@ Accepted risks/caveats (stated, not hidden):
   output in memory, so exporting a very large chain requires process memory
   proportional to the chain size. The 0600 output file/trailer contract and
   no-secret content rules are unaffected.
-- The `sftp` remote destination cannot run a remote hash command; it copies
-  the checksum file and verifies that file, whereas `rsync`/`scp` run a
-  remote `sha256sum -c` over the uploaded ciphertext. Operators needing an
-  independent remote ciphertext hash should use rsync/scp or verify
-  separately. SFTP transfer integrity and the success marker still apply.
-- The nginx `/u/` location-level header block re-adds the HTML CSP for every
-  response under `/u/`, while the app's theme CSS and rate-limited
-  responses use a narrower `default-src 'none'`. The HTML public page keeps
-  the intended exact CSP/no-referrer/no-store/robots/nosniff/frame-deny
-  policy; non-HTML `/u/` header exactness is not claimed.
+- The `sftp` remote destination verifies the uploaded artifact by fetching
+  it back and hashing the fetched bytes locally (plus comparing the uploaded
+  checksum file), whereas `rsync`/`scp` run a remote `sha256sum -c` without a
+  second transfer. SFTP verification therefore verifies the actual remote
+  content but costs an extra download of the archive; this is an efficiency
+  limitation, not a verification gap.
+- The nginx `/u/` location-level headers select CSP with the content-type
+  `$larcombe_u_csp` map (defined with the limit zone in
+  `larcombe-limits.conf`, installed alongside the snippet): HTML and
+  nginx-generated 429/error responses get the public page CSP, and
+  `text/css` (theme CSS) gets `default-src 'none'`. The host smoke checks
+  the public page and theme CSS headers; shared-vhost header handling still
+  needs that smoke after any nginx change, as with any snippet.
 - Existing legacy rows may remain on the legacy key until an operator runs
   rotation; encryption at rest is still present, but per-tenant key
   separation for those rows is achieved only after rotation.

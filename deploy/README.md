@@ -18,6 +18,17 @@ generated environment file or secret belongs in this repository.
 | `larcombe-install-backup-timer.sh` | Renders `BACKUP_TIME_UTC` into a timer drop-in |
 | `nginx/larcombe-staging.conf.example` | Larcombe-only nginx locations/allowlists template |
 | `nginx/larcombe-limits.conf.example` | Additive `limit_req_zone` and `$larcombe_u_csp` content-type CSP map for the public `/u/` page |
+| `secret-scan.py` | Repository secret scan (`python3 deploy/secret-scan.py`; CI step) |
+| `license-scan.py` | No-network dependency licence scan (`uv run python deploy/license-scan.py` from the synced project env; CI step) |
+
+Related documentation: the release summary is
+[docs/deployment-notes.md](../docs/deployment-notes.md); the full operator
+procedure is [docs/runbook.md](../docs/runbook.md); tenant usage is
+[docs/tenant-guide.md](../docs/tenant-guide.md), the worker/public API contract
+is [docs/api-reference.md](../docs/api-reference.md), and module authorship is
+[docs/module-author-guide.md](../docs/module-author-guide.md). The release
+history and deferred work are in [CHANGELOG.md](../CHANGELOG.md) and
+[docs/backlog.md](../docs/backlog.md).
 
 ## Layout and service account
 
@@ -213,9 +224,16 @@ The full operator procedure is in `docs/runbook.md`. Summary:
   the database directly as the dedicated **`larcombe_backup`** role
   (`LOGIN NOSUPERUSER CREATEDB BYPASSRLS`, member of `pg_read_all_data`) via
   libpq `PG*` env/`PGPASSFILE` (or `BACKUP_DB_URL`); no sudo or superuser
-  shell. It captures an audit anchor, GPG-encrypts the custom-format dump,
-  and publishes an atomic manifest/sha256/anchor/latest plus optional verified
-  remote copy. It supports `--dry-run` and `--verify`; retention only touches
+  shell. It is a **G7+ tool**: it needs the `0005` audit tables/audit role for
+  anchor capture and the `larcombe_backup` role/config; for a pre-G7 upgrade
+  use the one-off encrypted dump in [docs/runbook.md §5.1](../docs/runbook.md)
+  before migrating. `pg_dump -Fc` writes a 0600 plaintext temp dump under the
+  0700 run work dir (`BACKUP_WORK_DIR`, default `/opt/larcombe/backups/.work`);
+  the script GPG-encrypts it, removes/shreds the temp dump (EXIT-trap cleanup)
+  and publishes only encrypted artifacts with an atomic
+  manifest/sha256/anchor/latest plus optional verified remote copy. No
+  plaintext remains after cleanup, and the work dir is not copied remotely.
+  It supports `--dry-run` and `--verify`; retention only touches
   Larcombe timestamped files. The database name is derived from
   `BACKUP_DB_NAME`/`PGDATABASE`/`BACKUP_DB_URL`/`LARCOMBE_ADMIN_DATABASE_URL`
   and conflicting names are refused. `larcombe audit anchor` must run without

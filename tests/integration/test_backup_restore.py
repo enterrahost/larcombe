@@ -101,10 +101,13 @@ def test_encrypted_backup_and_restore_drill(
         session.commit()
     backup_dir = tmp_path / "backups"
     work_dir = tmp_path / "work"
+    restore_work_dir = tmp_path / "restore-work"
     backup_dir.mkdir(mode=0o700)
     work_dir.mkdir(mode=0o700)
+    restore_work_dir.mkdir(mode=0o700)
     os.chmod(backup_dir, 0o700)
     os.chmod(work_dir, 0o700)
+    os.chmod(restore_work_dir, 0o700)
     config = tmp_path / "backup.env"
     cli_bin = str(Path(sys.executable).with_name("larcombe"))
     alembic_bin = str(Path(sys.executable).with_name("alembic"))
@@ -158,6 +161,7 @@ def test_encrypted_backup_and_restore_drill(
     restore_env = dict(env)
     restore_env.update({
         "RESTORE_GNUPGHOME": str(restore_home),
+        "RESTORE_WORK_DIR": str(restore_work_dir),
         "RESTORE_ALLOW_TMP": "1",
         "BACKUP_ALLOW_TMP": "1",
         "RESTORE_SUDO": "",

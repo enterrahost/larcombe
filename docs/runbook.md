@@ -60,7 +60,7 @@ Reference layout:
 | `/opt/larcombe/env/backup.env` | `larcombe-backup:larcombe-backup 0600` | backup job env, separate from app.env |
 | `/opt/larcombe/env/backup.pgpass` | `larcombe-backup:larcombe-backup 0600` | `larcombe_backup` libpq credential (preferred over password env) |
 | `/opt/larcombe/backups` | `larcombe-backup:larcombe-backup 0700` | encrypted dumps, manifests, anchors |
-| `/opt/larcombe/backups/.work` | `larcombe-backup 0700` | root-disk work dir, same filesystem, never `/tmp` |
+| `/opt/larcombe/backups/.work` | `larcombe-backup 0700` | root-disk run/work dir; a backup briefly writes its 0600 plaintext custom dump here before encrypting and removing/shredding it (EXIT-trap cleanup); same filesystem, never `/tmp`, never published or remote-copied |
 | `/opt/larcombe/restore-work` | `larcombe-backup 0700` | separate restore-only work dir for the temporary decrypted dump; **not** inside backups or remote-copy scope |
 | `/opt/larcombe/gpg-backup` | `larcombe-backup 0700` | public-only GPG keyring |
 | `/opt/larcombe/logs` | `larcombe:larcombe 0750` | only app-writable directory |
@@ -69,8 +69,13 @@ Reference layout:
 Web-root maintenance assets may live under the docroot; application code,
 configuration, keys and dumps must never be placed there. The backup work
 directory is on the root disk; a small tmpfs `/tmp` must not hold dumps,
-decrypted plaintext, restores, GPG temporary files or key material. Restore
-uses its own work directory (`RESTORE_WORK_DIR`, default
+decrypted plaintext, restores, GPG temporary files or key material. During a
+backup the 0600 plaintext custom-format dump exists only in the 0700 run
+directory under `BACKUP_WORK_DIR` (default `/opt/larcombe/backups/.work`);
+`scripts/backup.sh` encrypts it, removes/shreds the temp dump immediately and
+cleans the run directory in its EXIT trap on success or failure. Published
+artifacts are encrypted and the work directory is never copied to the remote
+destination. Restore uses its own work directory (`RESTORE_WORK_DIR`, default
 `/opt/larcombe/restore-work`), never `BACKUP_LOCAL_DIR`/`BACKUP_WORK_DIR`; the
 script refuses a work dir inside either backup directory.
 
@@ -162,11 +167,22 @@ session (never in argv or logs):
 
 ## 5. Clean deploy / update order
 
-1. Take a verified pre-change backup (`scripts/backup.sh`) and record its
-   manifest/checksum/anchor. Read the release notes and migration list.
-2. Stop old writers for a migration/rotation window: `larcombe-web` and
-   `larcombe-dispatch.timer` (then any running `larcombe-dispatch.service`).
-   Keep the backup timer separate.
+1. Read the release notes and migration list. Stop old writers for the
+   migration/rotation window: `larcombe-web` and `larcombe-dispatch.timer`
+   (wait for any running `larcombe-dispatch.service` pass to finish). Keep
+   backup/nginx/postgres up. Do not start migrations until the pre-change
+   backup below exists.
+2. Take a verified pre-change backup and record its non-secret metadata.
+   `scripts/backup.sh` is a **G7+ tool**: it requires the `0005_g7_audit_chain`
+   tables/`larcombe_audit` role for anchor capture and the `larcombe_backup`
+   role/`backup.env` configuration from §7.
+   - **Database already at G7 (`0005`/`0006` applied):** run
+     `/opt/larcombe/app/scripts/backup.sh` as `larcombe-backup` and record
+     manifest/SHA-256/anchor. Never run it on a pre-G7 database.
+   - **Upgrading from pre-G7 (for example `0004_g6`):** use the one-off
+     encrypted dump procedure in §5.1; it has no audit anchor/G7 manifest.
+     Do not run `scripts/backup.sh` until after migrations, role setup, audit
+     init and keys init have succeeded.
 3. Update `/opt/larcombe/app` to the approved commit (clean tree); sync the
    venv: `UV_PROJECT_ENVIRONMENT=/opt/larcombe/venv
    UV_PYTHON_INSTALL_DIR=/opt/larcombe/python
@@ -207,6 +223,86 @@ session (never in argv or logs):
     `/u/`, worker API, audit verify and services. Take a post-change
     encrypted backup and run the restore drill (§8).
 
+### 5.1 Pre-G7 upgrade backup (one-off, no audit anchor)
+
+`scripts/backup.sh` cannot be used before G7: `larcombe audit anchor --all`
+needs the `0005_g7_audit_chain` tables and the `larcombe_audit` role, and the
+`larcombe_backup` role/`backup.env`/PGPASSFILE may not exist yet. On a
+pre-G7 database (for example `0004_g6`), with old writers stopped as in step 1
+of §5, take a one-off encrypted `pg_dump` before applying `0005`/`0006`:
+
+1. **Prepare destination/keyring:** use the public-only GPG keyring and pinned
+   backup fingerprint, an encrypted destination on the root disk outside
+   `/tmp` and the web root (0700 directory owned by the backup account or
+   root), and offline custody of the private key/passphrase. Confirm free
+   space. Never write a plaintext dump to the web root, `/tmp` or a shared
+   location.
+2. **Choose the database identity for the one-off dump:**
+   - **Preferred — create the dedicated backup role first.** As the database
+     superuser, create/refresh the no-sudo backup login role with read access
+     to existing tables (no G7 table grants are needed for `pg_dump`):
+
+     ```sql
+     CREATE ROLE larcombe_backup LOGIN NOSUPERUSER CREATEDB BYPASSRLS NOCREATEROLE
+       PASSWORD '<generated>';
+     -- if the role already exists, ALTER ROLE ... with the same attributes/password
+     GRANT pg_read_all_data TO larcombe_backup;
+     GRANT CONNECT ON DATABASE <database> TO larcombe_backup;
+     GRANT USAGE ON SCHEMA public TO larcombe_backup;
+     ```
+
+     Create a 0600 PGPASSFILE for the `larcombe-backup` OS account. Use the
+     database wildcard (`host:port:*:larcombe_backup:<password>`) so later
+     restore/home maintenance connections match too. After migration,
+     `scripts/setup_app_role.sql` creates/refreshes all roles, attributes and
+     grants; keep the same backup password in `backup.env`/PGPASSFILE if you
+     provision them once.
+   - **Alternative — one-off database-superuser dump.** If the role cannot be
+     created before migration, an administrator with database-superuser access
+     may run this single upgrade dump as the superuser (for example via the
+     database's local admin login). This is a one-off upgrade exception, not a
+     reusable superuser shell or sudoers rule; daily backups must use the
+     no-superuser `larcombe_backup` design after upgrade.
+3. **Dump and encrypt without leaving plaintext.** Emit encrypted output
+   directly through a pipe (or write a 0600 root-disk temp file, encrypt it
+   with the backup public key, then shred it immediately). Example as
+   `larcombe-backup` with PGPASSFILE (the URL/name values are not secrets;
+   never put a password in argv):
+
+   ```sh
+   set -euo pipefail
+   umask 077
+   STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+   OUT="/opt/larcombe/backups/pre-g7-${STAMP}.dump.gpg"   # or a root-only dir
+   PGPASSFILE=/opt/larcombe/env/backup.pgpass \
+   PGHOST=127.0.0.1 PGPORT=5432 PGUSER=larcombe_backup PGDATABASE="<database>" \
+   pg_dump -Fc --no-password --dbname="<database>" \
+     | gpg --batch --yes --trust-model always --cipher-algo AES256 \
+         --recipient "<backup-key-fingerprint>" \
+         --homedir /opt/larcombe/gpg-backup --output "$OUT" --encrypt
+   ```
+
+   Check both pipeline exit statuses (`set -o pipefail`), that `$OUT` is
+   non-empty and mode 0600, and the GPG container (`gpg --list-packets
+   "$OUT"`). For the superuser alternative, run `pg_dump -Fc` as the superuser
+   in the same pipeline (or to a 0600 root-disk file that you encrypt, then
+   shred). Deleting the only plaintext copy before encryption is verified is
+   not allowed; never leave an unencrypted dump behind.
+4. **Record non-secret metadata** separately from the artifact (root-only or
+   backup-account note): timestamp, database name, `alembic current` revision
+   (for example `0004_g6`), optional row counts, SHA-256 and size of the
+   encrypted file, and the GPG fingerprint. **Do not capture an audit anchor
+   or create a G7 manifest/latest** — the `0005` tables do not exist yet.
+5. **Decrypt-verify** the artifact with the custody private key/restore
+   keyring to `/dev/null` (or into a protected pre-G7 test DB using the
+   pre-G7 code path) before migrating. Keep the encrypted artifact in
+   root-only/backup storage until sign-off; it is the rollback backup.
+6. **After** `0005`/`0006` migrations, `setup_app_role.sql`, `audit init
+   --all` and `keys init --all` all succeed, switch to the normal
+   `scripts/backup.sh`/`larcombe-backup.service` (anchor, manifest,
+   retention). Take a fresh post-upgrade backup and run the restore drill (§8)
+   as part of sign-off.
+
 ## 6. Nginx, allowlists and shared-host safety
 
 Use only the Larcombe-only snippet and limits file (`deploy/nginx/*.example`).
@@ -233,7 +329,9 @@ is at the Larcombe portal location plus the application allowlist.
   app's stricter `default-src 'none'`. `theme.css` responses omit
   `nosniff`/frame headers in the app; nginx adds those uniformly as extra
   hardening. Verify the installed vhost's headers with curl after reload.
-  Public page styling/logo must come from under `/u/`, never `/static/`.
+  Public page styling must come from under `/u/`, never `/static/` (the public
+  template in this release renders the token theme stylesheet but not a
+  tenant logo).
 - `/larcombe/static/` and `/larcombe/healthz` — admin/loopback allowlist only.
   `/larcombe/healthz` strips `/larcombe` so upstream sees `/healthz`; static
   **preserves** the `/larcombe` prefix because the app's StaticFiles mount is
@@ -260,6 +358,12 @@ is at the Larcombe portal location plus the application allowlist.
 
 ## 7. Backup configuration, schedule and verification
 
+`scripts/backup.sh` and `scripts/restore.sh` target **G7+ databases** (0005
+audit tables/audit role plus the `larcombe_backup` role and config below). For
+a pre-G7 upgrade, first take the one-off encrypted dump in §5.1 (no audit
+anchor); switch to `scripts/backup.sh` after migrations, role setup, audit init
+and keys init.
+
 1. Create `/opt/larcombe/env/backup.env` (0600, owned `larcombe-backup`)
    from `deploy/backup.env.example`. This is separate from `app.env` and holds
    no app/session/master/blind-index/audit keys. Set libpq connection settings
@@ -279,13 +383,18 @@ is at the Larcombe portal location plus the application allowlist.
    reachability and free space).
 3. Take a backup: `/opt/larcombe/app/scripts/backup.sh` as
    `larcombe-backup`. It runs `pg_dump -Fc --no-password` directly as
-   `larcombe_backup` (no sudo/superuser shell), captures an audit anchor
-   (read-only; backup.env has no audit key), GPG-encrypts the dump before
-   publishing, writes the manifest/sha256/anchor/latest atomically, copies to
+   `larcombe_backup` (no sudo/superuser shell) to a **0600 plaintext
+   custom-format temp file** under the 0700 run work dir (`BACKUP_WORK_DIR`,
+   default `/opt/larcombe/backups/.work`), captures an audit anchor
+   (read-only; backup.env has no audit key), GPG-encrypts that temp file with
+   AES-256 to the pinned public key, then removes/shreds the temp dump; the
+   EXIT trap cleans the run work dir on success and failure. It writes the
+   manifest/sha256/anchor/latest atomically, copies the encrypted artifacts to
    the configured remote destination and verifies the remote checksum/marker.
-   Plaintext never remains in the backup directory; a partial/failed backup or
-   failed remote copy is never green and never replaces the last good
-   manifest.
+   Published artifacts are encrypted and no plaintext remains after cleanup;
+   the work dir (including the brief plaintext temp dump) is never published
+   or copied to the remote destination. A partial/failed backup or failed
+   remote copy is never green and never replaces the last good manifest.
 4. Verify an existing backup:
    `backup.sh --verify <manifest-or-dump>` checks manifest, size, SHA-256,
    anchor JSON and the GPG container; with `BACKUP_VERIFY_DECRYPT=1` and a

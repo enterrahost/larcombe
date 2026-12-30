@@ -1244,7 +1244,7 @@ encrypted, no PII audit; checkpoint log.
 
 ## 15. Reconciliation rulings (sender and compliance proposals)
 
-### 15.1 Adopted from Sender App/IMAP (task-87)
+### 15.1 Adopted from the Sender App/IMAP proposal
 
 - Activate `[imap]`; add `poll_seconds` 60 (5–3600), `max_backoff_seconds` 300,
   `max_messages_per_poll` 20 (1–100), `max_message_bytes` default **128 KiB**
@@ -1283,7 +1283,7 @@ encrypted, no PII audit; checkpoint log.
   parking/advancing all >1 MiB messages; oversized/parse-failed partial still
   parks attention only when fetch/parse fails.
 
-### 15.2 Adopted from Compliance (task-88 + addendum)
+### 15.2 Adopted from the compliance proposal and addendum
 
 - Opaque server-recorded unsubscribe tokens (`unsubscribe_tokens`, random
   256-bit raw, SHA-256 hash only, no readable tenant/policy/message/recipient/
