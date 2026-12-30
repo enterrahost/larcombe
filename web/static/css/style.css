@@ -365,6 +365,18 @@
     padding: 0.5rem 0.7rem;
   }
 
+  [data-lc-component="auth-shell"] input[type="text"],
+  [data-lc-component="auth-shell"] input[type="email"],
+  [data-lc-component="auth-shell"] input[type="password"],
+  [data-lc-component="auth-shell"] input[type="number"],
+  [data-lc-component="auth-shell"] select {
+    height: 2.5rem;
+  }
+
+  [data-lc-component="auth-shell"] select {
+    padding-right: 2.25rem;
+  }
+
   [data-lc-component="auth-shell"] [data-lc-component="button"] {
     min-height: 2.5rem;
     padding: 0.5rem 0.85rem;
@@ -576,6 +588,49 @@
     color: var(--lc-color-text);
     font: inherit;
     font-size: var(--lc-text-base);
+  }
+
+  /* Text entries and dropdowns share one explicit outer height and line box so
+     they align exactly across browsers (native select sizing ignores the text
+     line-height and can collapse shorter than inputs on macOS). Textareas keep
+     their own auto height from rows. */
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input[type="search"],
+  input[type="number"],
+  select {
+    height: 2.75rem;
+    line-height: 1.25;
+  }
+
+  /* Custom dropdown styling: appearance:none makes the height, padding and
+     typography behave identically to text inputs on every platform. The arrow
+     is a self-hosted SVG (CSP img-src 'self'), with a light-theme and dark-theme
+     variant matching the muted text token. */
+  select {
+    -webkit-appearance: none;
+    appearance: none;
+    padding-right: 2.25rem;
+    background-image: url("../img/chevron-down-light.svg");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 0.75rem 0.5rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+  }
+
+  select option {
+    color: var(--lc-color-text);
+    background-color: var(--lc-color-field-bg);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    select {
+      background-image: url("../img/chevron-down-dark.svg");
+    }
   }
 
   input::placeholder,
@@ -1861,6 +1916,18 @@
     [data-lc-component="auth-shell"] select {
       min-height: 2.75rem;
       padding: 0.6rem 0.75rem;
+    }
+
+    [data-lc-component="auth-shell"] input[type="text"],
+    [data-lc-component="auth-shell"] input[type="email"],
+    [data-lc-component="auth-shell"] input[type="password"],
+    [data-lc-component="auth-shell"] input[type="number"],
+    [data-lc-component="auth-shell"] select {
+      height: 2.75rem;
+    }
+
+    [data-lc-component="auth-shell"] select {
+      padding-right: 2.25rem;
     }
 
     [data-lc-component="auth-shell"] [data-lc-component="button"] {
