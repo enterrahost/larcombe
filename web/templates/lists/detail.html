@@ -110,7 +110,7 @@
       <div data-lc-component="field">
         <label for="list-import-file">CSV file</label>
         <input id="list-import-file" name="file" type="file" accept=".csv,text/csv" required>
-        <p data-lc-component="hint">Header row: <code data-lc-component="code">email</code> (required), plus optional <code data-lc-component="code">first_name</code>, <code data-lc-component="code">last_name</code>, <code data-lc-component="code">company</code> and <code data-lc-component="code">country</code>. Up to 500 rows and 2 MiB, UTF-8. Bad rows are reported and skipped; existing contacts are reported as duplicates. The file is not stored.</p>
+        <p data-lc-component="hint">Header row: <code data-lc-component="code">email</code> (required), plus optional <code data-lc-component="code">first_name</code>, <code data-lc-component="code">last_name</code>, <code data-lc-component="code">company</code> and <code data-lc-component="code">country</code>. Up to 10,000 rows and 10 MiB, UTF-8. Bad rows are reported and skipped; existing contacts are reported as duplicates. The file is not stored.</p>
       </div>
       <button type="submit" data-lc-component="button" data-lc-variant="primary">Import CSV</button>
     </form>

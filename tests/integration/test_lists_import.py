@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from larcombe_core.db.models import (
+    ComplianceEvent,
     CompliancePolicy,
     Contact,
     LedgerConsent,
@@ -40,6 +42,8 @@ from larcombe_core.db.tenant import bind_tenant
 pytestmark = pytest.mark.gate_g3
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+TEN_MIB = 10 * 1024 * 1024
+TWELVE_MIB = 12 * 1024 * 1024
 
 
 @pytest.fixture(autouse=True)
@@ -772,8 +776,8 @@ def test_import_valid_rows_marks_report_and_audit(
         (b"email,email\na@b.test,b@b.test\n", 422, "invalid_header"),
         (b"email\n\xff\xfe\n", 422, "invalid_encoding"),
         (b"email\n" + b"a" * 200000 + b"\n", 422, "invalid_csv"),
-        (b"email\n" + b"a@b.test\n" * 501, 422, "too_many_rows"),
-        (b"email\n" + b"a" * (2 * 1024 * 1024 + 10), 413, "file_too_large"),
+        (b"email\n" + b"a@b.test\n" * 10_001, 422, "too_many_rows"),
+        (b"email\n" + b"a" * (TEN_MIB + 10), 413, "file_too_large"),
     ],
     ids=[
         "empty", "missing-email", "unknown-header", "duplicate-header",
@@ -799,7 +803,7 @@ def test_import_file_level_failures_import_nothing(
     assert len(audit) == 1
     after = audit[0].after_json
     assert after["list_id"] == list_id and after["reason_code"] == code
-    expected_size = len(content) if len(content) <= 2 * 1024 * 1024 else 2 * 1024 * 1024 + 1
+    expected_size = len(content) if len(content) <= TEN_MIB else TEN_MIB + 1
     assert after["file_size"] == expected_size
     assert "a@b.test" not in json.dumps(after)
     assert not audit_rows(owner_engine, tenant_id, "list.import")
@@ -807,13 +811,13 @@ def test_import_file_level_failures_import_nothing(
     info["app"].state.engine.dispose()
 
 
-def test_import_request_over_3_mib_rejected_before_parsing(
+def test_import_request_over_12_mib_rejected_before_parsing(
     g2_settings, owner_engine, fixed_clock, monkeypatch
 ) -> None:
     info = enrol(g2_settings, monkeypatch, fixed_clock)
     client, tenant_id = info["client"], info["tenant_id"]
     list_id = create_list(client, name="Oversize")
-    big = b"email\n" + b"a" * (3 * 1024 * 1024 + 100)
+    big = b"email\n" + b"a" * (TWELVE_MIB + 100)
     response = post_multipart(
         client, f"/lists/{list_id}/import", content=big,
         headers={"Accept": "application/json"},
@@ -823,7 +827,7 @@ def test_import_request_over_3_mib_rejected_before_parsing(
     assert _tenant_count(owner_engine, tenant_id, "contacts") == 0
     after = audit_after(owner_engine, tenant_id, "list.import_failed")[-1]
     assert after["reason_code"] == "file_too_large"
-    assert after["file_size"] > 3 * 1024 * 1024
+    assert after["file_size"] > TWELVE_MIB
     client.close()
     info["app"].state.engine.dispose()
 
@@ -868,6 +872,292 @@ def test_import_500_rows_succeeds_and_marks_every_accepted_contact(
         assert all(m.mark == "popia" for m in marks)
     client.close()
     info["app"].state.engine.dispose()
+
+
+def test_import_10000_mixed_rows_html_truncated_json_full_marks_and_reimport(
+    g3_real_settings, owner_engine, cipher, fixed_clock, monkeypatch
+) -> None:
+    info = enrol(g3_real_settings, monkeypatch, fixed_clock)
+    client, tenant_id = info["client"], info["tenant_id"]
+    policy_id = create_policy(client, name="POPIA bulk")
+    list_id = create_list(client, name="Bulk 10k", policy_id=policy_id)
+    unique = uuid.uuid4().hex[:8]
+    accepted_emails = [f"lg-{unique}-{i}@acme.example" for i in range(9_800)]
+    csv_rows = [f"{email},Bulk,{i},Acme,za" for i, email in enumerate(accepted_emails)]
+    # Exactly 10,000 data rows: 9,800 accepted + 100 in-file duplicates + 100 rejected.
+    csv_rows += [f"{email},Dup,Row,Acme,za" for email in accepted_emails[:100]]
+    csv_rows += [
+        f"not-an-email-{unique}-{i},Bad,Row,Acme,za" for i in range(100)
+    ]
+    assert len(csv_rows) == 10_000
+    data = _csv(csv_rows)
+
+    started = time.perf_counter()
+    html = post_multipart(client, f"/lists/{list_id}/import", content=data)
+    elapsed = time.perf_counter() - started
+    print(f"\n10,000-row HTML import elapsed={elapsed:.2f}s html_bytes={len(html.text)}")
+    assert html.status_code == 200, html.text[:500]
+    html_text = html.text
+    assert "Import report" in html_text
+    assert "data-lc-import-truncated" in html_text
+    assert "2000 of 10000 shown" in html_text
+    # Stats cover the whole file, not only displayed rows.
+    assert 'data-lc-import-stat="total"><dt>Rows in file</dt><dd>10000</dd>' in html_text
+    assert 'data-lc-import-stat="accepted"><dt>Accepted</dt><dd>9800</dd>' in html_text
+    assert 'data-lc-import-stat="duplicates"><dt>Duplicates skipped</dt><dd>100</dd>' in html_text
+    assert 'data-lc-import-stat="rejected"><dt>Rejected</dt><dd>100</dd>' in html_text
+    statuses = __import__("re").findall(r'data-lc-import-status="([^"]+)"', html_text)
+    assert len(statuses) == 2000
+    assert statuses[:200] == ["duplicate"] * 100 + ["rejected"] * 100
+    assert set(statuses[200:]) == {"accepted"}
+    assert statuses.count("accepted") == 1800
+    assert len(html_text) < 2_000_000
+    assert elapsed < 60, elapsed
+
+    with Session(owner_engine) as session:
+        bind_tenant(session, tenant_id)
+        contacts = list(
+            session.scalars(select(Contact).where(Contact.tenant_id == tenant_id)).all()
+        )
+        assert len(contacts) == 9_800
+        assert len(
+            session.scalars(
+                select(ListMembership).where(ListMembership.tenant_id == tenant_id)
+            ).all()
+        ) == 9_800
+        # Ciphertext at rest: raw CSV emails/names/company never appear in the
+        # encrypted columns, and a sample decrypts to the original address.
+        wanted_hash = cipher.email_hash(accepted_emails[0])
+        sample = next(contact for contact in contacts if contact.email_hash == wanted_hash)
+        for contact in contacts:
+            assert b"lg-" not in bytes(contact.email_enc)
+            assert b"@acme.example" not in bytes(contact.email_enc)
+            assert b"Bulk" not in bytes(contact.first_name_enc or b"")
+            assert b"Acme" not in bytes(contact.company_enc or b"")
+        assert (
+            info["app"].state.cipher.decrypt(
+                sample.email_enc,
+                tenant_id=sample.tenant_id,
+                table="contacts",
+                column="email_enc",
+                row_id=sample.id,
+            )
+            == accepted_emails[0]
+        )
+        company_keys = set(
+            session.execute(
+                text(
+                    "SELECT DISTINCT company_key FROM contacts "
+                    "WHERE tenant_id = CAST(:tid AS uuid)"
+                ),
+                {"tid": tenant_id},
+            ).scalars()
+        )
+        assert len(company_keys) == 1 and not next(iter(company_keys)).startswith("e:")
+        marks = list(
+            session.scalars(
+                select(LedgerMark).where(LedgerMark.tenant_id == tenant_id)
+            ).all()
+        )
+        assert all(mark.mark == "popia" for mark in marks)
+        assert len([m for m in marks if m.recipient_scope == "email"]) == 9_800
+        assert len([m for m in marks if m.recipient_scope == "company"]) == 1
+        assert len(marks) == 9_801
+        event_rows = session.execute(
+            text(
+                "SELECT effects_json->>'created' FROM compliance_events "
+                "WHERE tenant_id = CAST(:tid AS uuid) AND event_type = 'mark.added'"
+            ),
+            {"tid": tenant_id},
+        ).scalars().all()
+        assert len(event_rows) == 19_600
+        assert event_rows.count("true") == 9_801
+        assert event_rows.count("false") == 9_799
+        leaked_events = session.scalar(
+            text(
+                "SELECT count(*) FROM compliance_events "
+                "WHERE tenant_id = CAST(:tid AS uuid) "
+                "AND (effects_json::text LIKE '%lg-%' OR effects_json::text LIKE '%@%')"
+            ),
+            {"tid": tenant_id},
+        )
+        assert leaked_events == 0
+
+    audit = audit_rows(owner_engine, tenant_id, "list.import")
+    assert len(audit) == 1
+    after = audit[0].after_json
+    assert after == {
+        "list_id": list_id,
+        "total_rows": 10_000,
+        "accepted_count": 9_800,
+        "duplicate_count": 100,
+        "rejected_count": 100,
+        "file_size": len(data),
+    }
+    dumped_audit = json.dumps(after)
+    for secret in ("lg-", "acme.example", "not-an-email"):
+        assert secret not in dumped_audit
+    assert not audit_rows(owner_engine, tenant_id, "list.import_failed")
+
+    # Re-import the same 10,000-row file as JSON: every valid row is now an
+    # existing duplicate, the JSON rows array still carries all 10,000 rows,
+    # and no new contacts/memberships/marks/events are written.
+    again_response = post_multipart(
+        client,
+        f"/lists/{list_id}/import",
+        content=data,
+        headers={"Accept": "application/json"},
+    )
+    assert again_response.status_code == 200, again_response.text[:300]
+    again = again_response.json()
+    assert (
+        again["accepted"],
+        again["duplicates"],
+        again["rejected"],
+        again["total_rows"],
+    ) == (0, 9_900, 100, 10_000)
+    assert len(again["rows"]) == 10_000
+    assert again["rows"][0]["status"] == "duplicate"
+    assert again["rows"][0]["reason"] == "duplicate_existing"
+    assert all(row["status"] != "accepted" for row in again["rows"])
+    with Session(owner_engine) as session:
+        bind_tenant(session, tenant_id)
+        for model, expected in (
+            (Contact, 9_800),
+            (ListMembership, 9_800),
+            (LedgerMark, 9_801),
+        ):
+            assert session.scalar(
+                select(text("count(*)")).select_from(model).where(
+                    model.tenant_id == tenant_id
+                )
+            ) == expected
+        assert session.scalar(
+            select(text("count(*)")).select_from(ComplianceEvent).where(
+                ComplianceEvent.tenant_id == tenant_id,
+                ComplianceEvent.event_type == "mark.added",
+            )
+        ) == 19_600
+    assert len(audit_rows(owner_engine, tenant_id, "list.import")) == 2
+    second_after = audit_rows(owner_engine, tenant_id, "list.import")[1].after_json
+    assert second_after["total_rows"] == 10_000
+    assert second_after["accepted_count"] == 0
+    assert second_after["duplicate_count"] == 9_900
+    assert second_after["rejected_count"] == 100
+
+    # Tenant isolation: a second tenant can import an address already present
+    # in tenant A (accepted in its own workspace) without touching tenant A.
+    info_b = enrol(
+        g3_real_settings,
+        monkeypatch,
+        fixed_clock,
+        tenant_slug=f"bulk-iso-{unique}",
+        email=f"bulk-iso-{unique}@example.test",
+    )
+    try:
+        list_b = create_list(info_b["client"], name="Tenant B list")
+        shared_csv = _csv([f"{accepted_emails[0]},Other,Person,Acme,za"])
+        response_b = post_multipart(
+            info_b["client"],
+            f"/lists/{list_b}/import",
+            content=shared_csv,
+            headers={"Accept": "application/json"},
+        )
+        assert response_b.status_code == 200, response_b.text
+        report_b = response_b.json()
+        assert (
+            report_b["accepted"],
+            report_b["duplicates"],
+            report_b["rejected"],
+        ) == (1, 0, 0)
+        assert _tenant_count(owner_engine, info_b["tenant_id"], "contacts") == 1
+        assert _tenant_count(owner_engine, tenant_id, "contacts") == 9_800
+        assert len(audit_rows(owner_engine, tenant_id, "list.import")) == 2
+    finally:
+        info_b["client"].close()
+        info_b["app"].state.engine.dispose()
+
+    client.close()
+    info["app"].state.engine.dispose()
+
+
+def test_ui_copy_and_tour_limits_no_stale_500_row_mentions() -> None:
+    web = REPO_ROOT / "web"
+    detail = (web / "templates" / "lists" / "detail.html").read_text(encoding="utf-8")
+    error = (web / "templates" / "error.html").read_text(encoding="utf-8")
+    guide = (web / "static" / "js" / "guide.js").read_text(encoding="utf-8")
+    assert "Up to 10,000 rows and 10 MiB, UTF-8." in detail
+    assert "A CSV file must be 10 MiB or smaller. Nothing was imported." in error
+    assert "A CSV file can contain at most 10,000 data rows. Nothing was imported." in error
+    assert "Up to 10,000 rows and 10 MiB" in guide
+    portal_text = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in [
+            *(web / "templates").rglob("*.html"),
+            web / "static" / "js" / "guide.js",
+        ]
+    )
+    for stale in (
+        "500 rows",
+        "at most 500 data rows",
+        "2 MiB or smaller",
+        "Up to 500 rows and 2 MiB",
+        "3 MiB",
+    ):
+        assert stale not in portal_text, stale
+
+
+def test_deploy_nginx_and_installer_render_portal_12m_120s_limits() -> None:
+    import subprocess
+
+    deploy_nginx = (
+        REPO_ROOT / "deploy" / "nginx" / "larcombe-staging.conf.example"
+    ).read_text(encoding="utf-8")
+
+    def location_block(text: str, marker: str) -> str:
+        start = text.index(marker)
+        end = text.index("\n}", start)
+        return text[start:end]
+
+    portal = location_block(deploy_nginx, "location ^~ /larcombe/ {")
+    assert "client_max_body_size 12m;" in portal
+    assert "proxy_read_timeout 120s;" in portal
+    assert "proxy_send_timeout 120s;" in portal
+    public = location_block(deploy_nginx, "location ^~ /larcombe/u/ {")
+    assert "client_max_body_size 16k;" in public
+    assert "proxy_read_timeout 15s;" in public
+    api = location_block(deploy_nginx, "location ^~ /larcombe/api/v1/ {")
+    assert "client_max_body_size 128k;" in api
+    assert "proxy_read_timeout 60s;" in api
+    # The installer renders the same snippet with the new portal limits.
+    script = (
+        "set -e; DRY_RUN=1; UPGRADE=0; source scripts/install.sh;"
+        " SRC_DIR=\"$PWD\"; ROOT_PATH=/larcombe; APP_PORT=8000; SCHEME=https;"
+        " ADMIN_CIDRS_NORM=203.0.113.10/32; WORKER_CIDRS_NORM=;"
+        " render_nginx_snippet"
+    )
+    rendered = subprocess.run(
+        ["bash", "-c", script],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    rportal = location_block(rendered, "location ^~ /larcombe/ {")
+    assert "client_max_body_size 12m;" in rportal
+    assert "proxy_read_timeout 120s;" in rportal
+    assert "proxy_send_timeout 120s;" in rportal
+    assert "client_max_body_size 16k;" in location_block(
+        rendered, "location ^~ /larcombe/u/ {"
+    )
+    assert "client_max_body_size 128k;" in location_block(
+        rendered, "location ^~ /larcombe/api/v1/ {"
+    )
+    assert "<ADMIN_" not in rendered and "<WORKER_" not in rendered
+    # Operator docs mention the 12m/120s portal limits.
+    for doc in ("deploy/README.md", "docs/runbook.md"):
+        text = (REPO_ROOT / doc).read_text(encoding="utf-8")
+        assert "12m" in text and "120s" in text, doc
 
 
 def test_real_templates_smoke_lists_contacts_policies_import(

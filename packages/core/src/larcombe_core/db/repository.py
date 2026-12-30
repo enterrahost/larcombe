@@ -14,13 +14,14 @@ tables with their own immutability guarantees.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, func, or_, select, text, update
+from sqlalchemy import and_, delete, func, insert, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -77,6 +78,25 @@ class HoldLiftResult:
     consent_id: UUID | None
     quarantined: bool
     reason: str
+
+
+class _CachedTenantKeyStore:
+    """Cache the active tenant DEK for one bulk import request."""
+
+    def __init__(self, store: Any, tenant_id: UUID) -> None:
+        self._store = store
+        self._version, self._dek = store.load(tenant_id, None, create_active=True)
+
+    def load(
+        self, tenant_id: object, version: int | None = None, *,
+        create_active: bool = False,
+    ) -> tuple[int, bytes]:
+        if version is None or int(version) == self._version:
+            return self._version, self._dek
+        return self._store.load(tenant_id, version, create_active=create_active)
+
+    def active_version(self, tenant_id: object, *, create_active: bool = False) -> int:
+        return self._version
 
 
 class TenantScopedRepository:
@@ -277,6 +297,191 @@ class TenantScopedRepository:
                     evidence_ref=f"policy:{policy.id}",
                 )
         return membership
+
+    def existing_email_hashes(
+        self, email_hashes: Sequence[str], *, chunk_size: int = 1000
+    ) -> set[str]:
+        """Return the subset of ``email_hashes`` that already exist for this tenant."""
+        unique = [value for value in dict.fromkeys(email_hashes) if value]
+        found: set[str] = set()
+        for start in range(0, len(unique), chunk_size):
+            chunk = unique[start : start + chunk_size]
+            found.update(
+                self.session.scalars(
+                    select(Contact.email_hash).where(
+                        Contact.tenant_id == self.tenant_id,
+                        Contact.email_hash.in_(chunk),
+                    )
+                ).all()
+            )
+        return found
+
+    def _bulk_cipher(self) -> FieldCipher:
+        """Return a cipher that caches the active tenant DEK for bulk inserts."""
+        cipher = self.cipher
+        store = getattr(cipher, "_key_store", None)
+        if store is None:
+            return cipher
+        clone = copy.copy(cipher)
+        clone._key_store = _CachedTenantKeyStore(store, self.tenant_id)
+        return clone
+
+    def bulk_add_contacts_to_list(
+        self,
+        list_id: UUID | str,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        aliases: Mapping[str, str],
+        actor_type: str = "user",
+        actor_id: UUID | str | None = None,
+        chunk_size: int = 1000,
+    ) -> list[UUID]:
+        """Add validated contacts to a list using bounded bulk statements.
+
+        The encryption envelope, blind indexes, company-key alias snapshot and
+        sticky-mark ON CONFLICT semantics match ``add_contact`` +
+        ``add_list_member``. Every attempted sticky mark still records a
+        ``mark.added`` compliance event with its ``created`` flag. The caller
+        owns the transaction so any failure rolls the whole import back.
+        """
+        list_row = self.get(List, list_id)
+        if list_row is None:
+            raise LookupError("list not found for this tenant")
+        policy = (
+            self.get(CompliancePolicy, list_row.policy_id)
+            if list_row.policy_id is not None
+            else None
+        )
+        bulk_cipher = self._bulk_cipher()
+        key_id, key_version = bulk_cipher.key_metadata(self.tenant_id)
+        contact_rows: list[dict[str, Any]] = []
+        contact_meta: list[tuple[UUID, str, str]] = []
+
+        def encrypted(value: str | None, column: str, row_id: UUID) -> bytes | None:
+            if value is None:
+                return None
+            return bulk_cipher.encrypt(
+                value,
+                tenant_id=self.tenant_id,
+                table="contacts",
+                column=column,
+                row_id=row_id,
+            )
+
+        for row in rows:
+            email = normalise_email(str(row["email"]))
+            contact_id = uuid4()
+            email_hash = bulk_cipher.email_hash(email)
+            company_key = derive_company_key(
+                email,
+                email_hash,
+                self._alias_for(email_domain(email), aliases),
+            )
+            contact_rows.append(
+                {
+                    "id": contact_id,
+                    "tenant_id": self.tenant_id,
+                    "email_enc": encrypted(email, "email_enc", contact_id),
+                    "email_hash": email_hash,
+                    "first_name_enc": encrypted(
+                        row.get("first_name"), "first_name_enc", contact_id
+                    ),
+                    "last_name_enc": encrypted(
+                        row.get("last_name"), "last_name_enc", contact_id
+                    ),
+                    "company_enc": encrypted(
+                        row.get("company"), "company_enc", contact_id
+                    ),
+                    "company_key": company_key,
+                    "country": row.get("country"),
+                    "key_id": key_id,
+                    "key_version": key_version,
+                }
+            )
+            contact_meta.append((contact_id, email_hash, company_key))
+
+        def chunks(items: Sequence[Any]) -> list[Sequence[Any]]:
+            return [
+                items[start : start + chunk_size]
+                for start in range(0, len(items), chunk_size)
+            ]
+
+        for chunk in chunks(contact_rows):
+            self.session.execute(insert(Contact), list(chunk))
+        list_uuid = UUID(str(list_row.id))
+        memberships = [
+            {
+                "tenant_id": self.tenant_id,
+                "list_id": list_uuid,
+                "contact_id": contact_id,
+            }
+            for contact_id, _email_hash, _company_key in contact_meta
+        ]
+        for chunk in chunks(memberships):
+            self.session.execute(insert(ListMembership), list(chunk))
+
+        if policy is not None and policy.sticky_mark:
+            mark = policy.sticky_mark
+            evidence_ref = f"policy:{policy.id}"
+            actor_uuid = UUID(str(actor_id)) if actor_id is not None else None
+            attempted: list[tuple[str, str]] = []
+            mark_rows: list[dict[str, Any]] = []
+            seen_keys: set[str] = set()
+            for _contact_id, email_hash, company_key in contact_meta:
+                pairs = [(f"e:{email_hash}", "email")]
+                if not company_key.startswith("e:"):
+                    pairs.append((company_key, "company"))
+                for key, scope in pairs:
+                    attempted.append((key, scope))
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        mark_rows.append(
+                            {
+                                "id": uuid4(),
+                                "tenant_id": self.tenant_id,
+                                "recipient_key": key,
+                                "recipient_scope": scope,
+                                "mark": mark,
+                                "source_list_id": list_uuid,
+                                "actor_type": actor_type,
+                                "actor_id": actor_uuid,
+                                "evidence_ref": evidence_ref,
+                            }
+                        )
+            inserted: set[str] = set()
+            for chunk in chunks(mark_rows):
+                stmt = (
+                    pg_insert(LedgerMark)
+                    .values(list(chunk))
+                    .on_conflict_do_nothing(
+                        index_elements=["tenant_id", "recipient_key", "mark"]
+                    )
+                    .returning(LedgerMark.recipient_key)
+                )
+                inserted.update(self.session.scalars(stmt).all())
+            events: list[dict[str, Any]] = []
+            event_seen: set[str] = set()
+            for key, scope in attempted:
+                created = key in inserted and key not in event_seen
+                event_seen.add(key)
+                events.append(
+                    {
+                        "tenant_id": self.tenant_id,
+                        "event_type": "mark.added",
+                        "decision": "allowed",
+                        "effects_json": {
+                            "recipient_key": key,
+                            "recipient_scope": scope,
+                            "mark": mark,
+                            "created": created,
+                        },
+                        "actor_type": "system",
+                        "actor_id": None,
+                    }
+                )
+            for chunk in chunks(events):
+                self.session.execute(insert(ComplianceEvent), list(chunk))
+        return [contact_id for contact_id, _hash, _company in contact_meta]
 
     def remove_list_member(self, list_id: UUID | str, contact_id: UUID | str) -> int:
         """Remove one membership only; contacts, ledgers, marks and audit remain."""

@@ -26,9 +26,10 @@ PAGE_SIZE_POLICIES = 25
 MAX_NAME_LENGTH = 200
 MAX_EMAIL_LENGTH = 254
 MAX_CONTACT_FIELD_LENGTH = 200
-MAX_IMPORT_BYTES = 2 * 1024 * 1024
-MAX_IMPORT_ROWS = 500
-MAX_IMPORT_REQUEST_BYTES = 3 * 1024 * 1024
+MAX_IMPORT_BYTES = 10 * 1024 * 1024
+MAX_IMPORT_ROWS = 10_000
+MAX_IMPORT_REQUEST_BYTES = 12 * 1024 * 1024
+IMPORT_DISPLAY_ROWS = 2000
 IMPORT_HEADERS = ("email", "first_name", "last_name", "company", "country")
 
 NOTICES = frozenset(
@@ -300,6 +301,31 @@ def parse_import_csv(data: bytes) -> list[RawImportRow]:
     if header is None:
         raise ImportFileError("invalid_header")
     return rows
+
+
+def display_import_rows(
+    report_rows: list[dict[str, Any]], *, limit: int = IMPORT_DISPLAY_ROWS
+) -> list[dict[str, Any]]:
+    """Return the HTML report rows, bounded to ``limit`` with attention first.
+
+    JSON responses always keep the full report. For HTML, rows above ``limit``
+    show all non-accepted rows first (in original order, up to ``limit``),
+    then accepted rows in original order to fill the remaining slots. At or
+    below ``limit`` the original order is returned unchanged.
+    """
+    if len(report_rows) <= limit:
+        return list(report_rows)
+    non_accepted = [
+        row for row in report_rows if row.get("status") != "accepted"
+    ]
+    shown = non_accepted[:limit]
+    remaining = limit - len(shown)
+    if remaining > 0:
+        shown.extend(
+            row for row in report_rows if row.get("status") == "accepted"
+        )
+        shown = shown[:limit]
+    return shown
 
 
 def validate_import_row(

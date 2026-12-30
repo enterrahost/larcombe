@@ -6,6 +6,21 @@
 - Scope: binds G3 and the list/contact/policy contracts later gates reuse (G4 policy engine, G5 campaigns, G8 acceptance)
 - Related: ADR 0002 (theme stylesheets), ADR 0003 (schema, ledgers, sticky marks, delete semantics), ADR 0004 (auth, sessions, step-up, CSRF, root_path)
 
+## Post-release amendment — larger CSV imports
+
+The owner required imports well beyond 500 rows. The import bounds in §6 are
+amended (post-internal-release) to **10,000 data rows**, **10 MiB** CSV read
+and a **12 MiB** request pre-check. The import uses a batch write path that
+keeps the same row validation, encryption, company-key resolution, sticky
+marks, compliance events, audit counts and all-or-nothing file failure
+semantics. JSON responses keep the full `rows` list; the HTML report shows at
+most 2,000 rows (rejected and duplicate rows prioritised, then accepted rows), states
+when truncated, and always shows whole-file summary counts. The supplied nginx
+portal location sets `client_max_body_size 12m` and 120s read/send timeouts for
+uploads. The earlier reference to ">500-row background imports are out of
+scope" is superseded for synchronous imports up to this cap; background or
+larger-than-10,000-row imports remain out of scope.
+
 ## Context
 
 G1 already provides `lists`, `contacts`, `list_memberships`, `compliance_policies`,
@@ -284,9 +299,9 @@ Routes:
 `POST /lists/{id}/import` is multipart form data with a single file field
 `file`, optional? no — exactly one CSV file; CSRF token from the same form.
 
-- **Bounds and reading.** Request `Content-Length` over 3 MiB is rejected with
-  413 before parsing. The route reads at most `2 MiB + 1` bytes from the
-  upload; a larger file → `413 file_too_large`. There are at most **500 data
+- **Bounds and reading.** Request `Content-Length` over 12 MiB is rejected with
+  413 before parsing. The route reads at most `10 MiB + 1` bytes from the
+  upload; a larger file → `413 file_too_large`. There are at most **10,000 data
   records** (header excluded; blank lines ignored); more → `422 too_many_rows`
   (nothing imported). Files are UTF-8 (optional UTF-8 BOM accepted with
   `utf-8-sig`); decoding/CSV parse errors are file-level
@@ -314,22 +329,26 @@ Routes:
   accepted.
 - **Transaction and write path.** The import takes a tenant-scoped transaction
   advisory lock, loads active aliases once and resolves company keys from that
-  snapshot, inserts accepted contacts (encrypted fields/blind index/key ids,
-  same `add_contact` code path), adds their list membership through the shared
-  member-add path (so a POPIA list writes marks for every accepted contact in
-  the same transaction), writes one audit `list.import` with counts and file
-  size, and commits once. A file-level error leaves nothing changed. An
-  unexpected database error rolls the whole transaction back (no partial
-  import, no success report). Row-level rejections/duplicates are results, not
-  rollbacks.
+  snapshot, and validates rows against batched existing-email-hash lookups.
+  Accepted rows use a tenant-scoped bulk helper that inserts contacts with the
+  same LC2 encryption/AAD/blind index/key ids and company keys, adds their list
+  memberships, and writes sticky marks and their `mark.added` compliance events
+  with the same ON CONFLICT and `created` semantics (a POPIA list marks every
+  accepted contact in the same transaction). It writes one audit `list.import`
+  with counts and file size, and commits once. A file-level error leaves
+  nothing changed. An unexpected database error rolls the whole transaction
+  back (no partial import, no success report). Row-level
+  rejections/duplicates are results, not rollbacks.
 - **Report.** HTML renders the report page; JSON returns:
   `{"list_id": "...", "total_rows": N, "accepted": N, "duplicates": N,
   "rejected": N, "rows": [{"row": 1, "email": "normalised@example",
   "status": "accepted|duplicate|rejected", "reason": null|"..."}]}`. `row` is
-  the 1-based data-record number after the header; `rows` includes every data
-  record (max 500), bounded by the row cap. The HTML page shows the counts,
-  the table, and a link back to the list; emails are escaped and shown only to
-  the authenticated tenant user. File-level failures are `413 file_too_large`
+  the 1-based data-record number after the header; the JSON `rows` includes
+  every data record (max 10,000). The HTML page shows the counts and up to
+  2,000 rows, prioritising rejected and duplicate rows then accepted rows, with
+  a truncation notice when rows are omitted; summary counts always cover the
+  whole file. The page links back to the list; emails are escaped and shown
+  only to the authenticated tenant user. File-level failures are `413 file_too_large`
   or `422 too_many_rows|invalid_header|invalid_encoding|invalid_csv` with a
   safe message and audit `list.import_failed`; an unknown/other-tenant list is
   404 before the upload is processed.
@@ -379,9 +398,9 @@ Routes:
 | Contact | email ≤254; first/last/company ≤200; country 2 ASCII letters |
 | List / policy name | 1–200 characters after trim |
 | Policy config | schema-driven strings, max 200/500; required non-empty |
-| CSV | one file, ≤2 MiB, ≤500 data records, UTF-8, exact allowed headers |
-| Import request | `Content-Length` >3 MiB rejected before parsing; upload read cap 2 MiB+1 |
-| Report rows | one per data record, hard-capped at 500 |
+| CSV | one file, ≤10 MiB, ≤10,000 data records, UTF-8, exact allowed headers |
+| Import request | `Content-Length` >12 MiB rejected before parsing; upload read cap 10 MiB+1 |
+| Report rows | JSON one per data record (≤10,000); HTML displays ≤2,000 rows with truncation notice |
 | `page` | 1-based integer; invalid/overflow handled without error pages |
 
 Pagination responses expose `page`, `pages`, `total`, `items` (HTML shows the
@@ -419,8 +438,8 @@ app and templates.
   and accepted contacts encrypted + marked (POPIA list); bad rows rejected with
   row/reason; in-file duplicate and existing duplicate reported/skipped;
   header-only file; wrong header/unknown header/duplicate header rejected
-  without inserts; over 500 rows/oversize/non-UTF-8/malformed CSV rejected
-  without inserts; quoted commas/newlines/BOM; 500-row import succeeds;
+  without inserts; over 10,000 rows/over 10 MiB/over 12 MiB request/non-UTF-8/malformed CSV rejected
+  without inserts; quoted commas/newlines/BOM; 500-row and multi-thousand-row imports succeed (up to 10,000);
   importing into a POPIA list marks every accepted contact and contact delete
   leaves marks; re-import reports duplicates; every import/import_failed has an
   audit row with counts and no email/row content; file not retained (no files
@@ -468,7 +487,8 @@ app and templates.
   archival/retention). `messages` FK and G1 schema remain unchanged at G3.
 - Contact export/download, formula-injection-safe CSV export, bulk actions,
   name/company search (needs new blind indexes), self-service data-subject
-  export (later gate) and >500-row background imports are out of scope.
+  export (later gate) and >10,000-row or asynchronous background imports are
+  out of scope.
 - Policy version upgrade UI, policy duplicate/clone, and compliance-module
   enable/disable UI arrive with G4.
 - Request-body limits at the proxy and pagination tuning are G7 hardening;
@@ -490,6 +510,6 @@ app and templates.
 - The UI stays server-rendered with no new JavaScript, consistent with ADR 0002
   and the G2 CSP; sensitive actions go through the G2 step-up page and return
   to a safe same-origin page.
-- Operators get explicit limits (2 MiB / 500 rows / fixed page sizes) and
+- Operators get explicit limits (10 MiB / 10,000 rows / fixed page sizes) and
   explicit refusal codes for downgrades, policy clears, policy disable in use,
   and contact/list deletion blocked by message/campaign history.

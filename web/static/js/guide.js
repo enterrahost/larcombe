@@ -125,7 +125,7 @@
       step(
         "[data-lc-tour='list-import']",
         "Import a CSV",
-        "Upload a UTF-8 CSV with an email column and optional first_name, last_name, company and country. Up to 500 rows and 2 MiB; bad rows are reported and duplicates are skipped."
+        "Upload a UTF-8 CSV with an email column and optional first_name, last_name, company and country. Up to 10,000 rows and 10 MiB; bad rows are reported and duplicates are skipped."
       )
     ],
 

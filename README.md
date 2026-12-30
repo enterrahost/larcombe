@@ -48,7 +48,7 @@ until reviewed; see [not legal advice](#not-legal-advice-and-known-caveats).
   passkey (WebAuthn) primary login with TOTP fallback, single-use recovery
   codes, short-lived sessions, step-up confirmation for sensitive actions,
   owner/operator/viewer roles, and portal and worker IP allowlists.
-- **Lists, contacts and policies** — CSV import with bounded size/row limits,
+- **Lists, contacts and policies** — CSV import up to 10,000 rows / 10 MiB,
   encrypted contact fields with blind-index lookup, and per-tenant policies
   that pin a compliance module and version.
 - **Compliance engine** — a versioned module contract with capabilities,

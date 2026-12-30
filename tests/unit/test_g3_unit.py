@@ -460,7 +460,7 @@ def test_csv_parser_file_level_failures() -> None:
         (b"first_name\nA\n", "invalid_header"),
         (b"email,email\nA,B\n", "invalid_header"),
         (b"email,phone\nA,B\n", "invalid_header"),
-        (b"email,first_name\n" + b"a@b.test,x\n" * 501, "too_many_rows"),
+        (b"email,first_name\n" + b"a@b.test,x\n" * 10_001, "too_many_rows"),
         (b"email\n\xff\xfe\n", "invalid_encoding"),
         (b"email\n" + b"a" * 200000 + b"\n", "invalid_csv"),
     ]
@@ -470,6 +470,55 @@ def test_csv_parser_file_level_failures() -> None:
         assert excinfo.value.code == code, data[:30]
     rows = g3.parse_import_csv(b"email,first_name\n" + b"a@b.test,x\n" * 500)
     assert len(rows) == 500
+
+
+def test_csv_import_limits_and_html_display_rows() -> None:
+    assert g3.MAX_IMPORT_ROWS == 10_000
+    assert g3.MAX_IMPORT_BYTES == 10 * 1024 * 1024
+    assert g3.MAX_IMPORT_REQUEST_BYTES == 12 * 1024 * 1024
+    assert g3.IMPORT_DISPLAY_ROWS == 2000
+
+    ten_thousand = b"email,first_name\n" + b"a@b.test,x\n" * 10_000
+    rows = g3.parse_import_csv(ten_thousand)
+    assert len(rows) == 10_000
+    assert rows[0].row == 1 and rows[-1].row == 10_000
+    with pytest.raises(g3.ImportFileError) as excinfo:
+        g3.parse_import_csv(ten_thousand + b"a@b.test,x\n")
+    assert excinfo.value.code == "too_many_rows"
+
+    def report_row(number: int, status: str) -> dict:
+        return {
+            "row": number,
+            "email": f"row-{number}@example.test",
+            "status": status,
+            "reason": None if status == "accepted" else "invalid_email",
+        }
+
+    small = [
+        report_row(1, "accepted"), report_row(2, "rejected"),
+        report_row(3, "duplicate"), report_row(4, "accepted"),
+    ]
+    assert g3.display_import_rows(small) == small
+    exactly_limit = [report_row(i, "accepted") for i in range(1, 2001)]
+    assert g3.display_import_rows(exactly_limit) == exactly_limit
+
+    mixed = (
+        [report_row(i, "rejected" if i % 4 == 0 else "accepted") for i in range(1, 2501)]
+    )
+    displayed = g3.display_import_rows(mixed)
+    assert len(displayed) == 2000
+    non_accepted = [row for row in mixed if row["status"] != "accepted"]
+    assert len(non_accepted) == 625
+    assert displayed[:625] == non_accepted
+    assert [row["row"] for row in displayed[625:]] == [
+        row["row"] for row in mixed if row["status"] == "accepted"
+    ][:1375]
+    assert all(row["status"] == "accepted" for row in displayed[625:])
+
+    all_rejected = [report_row(i, "rejected") for i in range(1, 2101)]
+    displayed = g3.display_import_rows(all_rejected)
+    assert displayed == all_rejected[:2000]
+    assert not any(row["status"] == "accepted" for row in displayed)
 
 
 def test_csv_row_validation_reasons_and_order() -> None:

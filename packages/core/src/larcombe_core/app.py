@@ -3926,9 +3926,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             aliases = repo.alias_snapshot()
             report_rows: list[dict[str, Any]] = []
             accepted = duplicates = rejected = 0
+            validated_rows = [
+                (raw_row, *g3.validate_import_row(raw_row))
+                for raw_row in raw_rows
+            ]
+            existing_hashes = repo.existing_email_hashes(
+                [
+                    cipher.email_hash(valid.email)
+                    for _raw_row, valid, _reason, _email in validated_rows
+                    if valid is not None
+                ]
+            )
             seen: set[str] = set()
-            for raw_row in raw_rows:
-                valid, reason, report_email = g3.validate_import_row(raw_row)
+            accepted_rows: list[Any] = []
+            for raw_row, valid, reason, report_email in validated_rows:
                 if valid is None:
                     rejected += 1
                     report_rows.append(
@@ -3951,7 +3962,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         }
                     )
                     continue
-                if _g3_contact_by_email(repo, cipher, valid.email) is not None:
+                if cipher.email_hash(valid.email) in existing_hashes:
                     duplicates += 1
                     report_rows.append(
                         {
@@ -3963,20 +3974,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                     continue
                 seen.add(valid.email)
-                contact = repo.add_contact(
-                    email=valid.email,
-                    first_name=valid.first_name,
-                    last_name=valid.last_name,
-                    company=valid.company,
-                    country=valid.country,
-                    aliases=aliases,
-                )
-                repo.add_list_member(
-                    list_row.id,
-                    contact.id,
-                    actor_type="user",
-                    actor_id=auth.user_id,
-                )
+                accepted_rows.append(valid)
                 accepted += 1
                 report_rows.append(
                     {
@@ -3985,6 +3983,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "status": "accepted",
                         "reason": None,
                     }
+                )
+            if accepted_rows:
+                repo.bulk_add_contacts_to_list(
+                    list_row.id,
+                    [
+                        {
+                            "email": valid.email,
+                            "first_name": valid.first_name,
+                            "last_name": valid.last_name,
+                            "company": valid.company,
+                            "country": valid.country,
+                        }
+                        for valid in accepted_rows
+                    ],
+                    aliases=aliases,
+                    actor_type="user",
+                    actor_id=auth.user_id,
                 )
             total_rows = len(report_rows)
             _g3_audit(
@@ -4013,6 +4028,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse(
                 report, headers={"Cache-Control": "no-store"}
             )
+        display_rows = g3.display_import_rows(report_rows)
         return _render(
             request,
             "lists/import_report.html",
@@ -4024,7 +4040,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             accepted=accepted,
             duplicates=duplicates,
             rejected=rejected,
-            rows=report_rows,
+            counts={
+                "total_rows": total_rows,
+                "accepted": accepted,
+                "duplicates": duplicates,
+                "rejected": rejected,
+            },
+            rows=display_rows,
+            rows_shown=len(display_rows),
+            rows_truncated=total_rows - len(display_rows),
             notice=None,
         )
 

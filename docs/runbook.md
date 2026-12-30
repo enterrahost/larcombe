@@ -342,7 +342,12 @@ is at the Larcombe portal location plus the application allowlist.
 - `/larcombe/api/v1/` — admin + operator-supplied worker egress CIDRs +
   loopback; not public; body cap 128k (above the app's 64 KiB worker cap).
 - `/larcombe/` portal and all other paths — admin/loopback allowlist only,
-  mirrored in `ADMIN_ALLOWED_IPS`.
+  mirrored in `ADMIN_ALLOWED_IPS`. Portal upload cap is
+  `client_max_body_size 12m` for CSV imports (app CSV file limit 10 MiB /
+  10,000 rows; larger requests get nginx 413). Portal
+  `proxy_read_timeout` and `proxy_send_timeout` are 120s for slow uploads
+  and large imports; `/u/` stays 16k and `/api/v1/` stays 128k. Mirror these
+  portal limits in any external reverse proxy/CDN in front of nginx.
 - nginx overwrites `X-Forwarded-For` with `$remote_addr` (not
   `$proxy_add_x_forwarded_for`); the app trusts only loopback nginx. Use the
   CDN real-IP configuration where the canonical host is proxied; never add

@@ -262,6 +262,12 @@ The full operator procedure is in `docs/runbook.md`. Summary:
   routes; `/larcombe/static/` preserves the prefix because the app's
   StaticFiles mount only matches under `root_path` (stripping it returns 404),
   while the raw-path middleware check keeps static admin/loopback-only.
+  Upload body caps: `/u/` is 16k and `/api/v1/` is 128k (above the app's
+  64 KiB worker cap); the `/larcombe/` portal is **12m** for CSV imports
+  (app CSV file limit 10 MiB / 10,000 rows; requests above 12m get nginx
+  413). Portal `proxy_read_timeout` and `proxy_send_timeout` are **120s** for
+  slow uploads/large imports (other locations keep their existing timeouts).
+  Mirror these portal limits in your own reverse proxy/CDN.
   `/u/` CSP is selected by upstream content type via the map in
   `larcombe-limits.conf` (page CSP vs `default-src 'none'` for theme.css).
   Back up the snippet, run `nginx -t`, reload only and keep a timed revert

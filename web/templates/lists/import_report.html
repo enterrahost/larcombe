@@ -1,11 +1,15 @@
 {% extends "base.html" %}
 {% set r = report|default({}) %}
 {% set c = counts|default(r) %}
-{% set total_n = c.total_rows|default(0) %}
-{% set accepted_n = c.accepted|default(0) %}
-{% set duplicate_n = c.duplicates|default(0) %}
-{% set rejected_n = c.rejected|default(0) %}
-{% set report_rows = r.rows|default([]) %}
+{% set total_n = total_rows if total_rows is defined and total_rows is not none else c.total_rows|default(0) %}
+{% set accepted_n = accepted if accepted is defined and accepted is not none else c.accepted|default(0) %}
+{% set duplicate_n = duplicates if duplicates is defined and duplicates is not none else c.duplicates|default(0) %}
+{% set rejected_n = rejected if rejected is defined and rejected is not none else c.rejected|default(0) %}
+{# Core passes `rows` as the display list (possibly trimmed) plus rows_shown
+   and rows_truncated; fall back to report.rows for older/direct callers. #}
+{% set report_rows = rows if rows is defined and rows is not none else (r.rows|default([])) %}
+{% set shown_n = rows_shown if rows_shown is defined and rows_shown is not none else (report_rows|length) %}
+{% set truncated_n = rows_truncated if rows_truncated is defined and rows_truncated is not none else 0 %}
 {% set status_labels = {'accepted': 'Accepted', 'duplicate': 'Duplicate', 'rejected': 'Rejected'} %}
 {% set status_variants = {'accepted': 'success', 'duplicate': 'warning', 'rejected': 'danger'} %}
 {% set reason_labels = {
@@ -35,10 +39,14 @@
 
   <p data-lc-component="alert" data-lc-variant="info">The file was processed in memory and is not stored. This report is not saved either, so copy anything you need before leaving this page.</p>
 
+  {% if truncated_n %}
+  <p data-lc-component="alert" data-lc-variant="warning" data-lc-import-truncated>This report shows {{ shown_n }} of {{ total_n }} rows (up to 2,000 rows): rejected and duplicate rows are prioritised, then accepted rows. The summary counts cover the whole file; the full per-row list is available from the JSON/API response.</p>
+  {% endif %}
+
   <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="import-rows">
     <div data-lc-component="section-header">
       <h2>Rows</h2>
-      <span data-lc-component="count">{{ report_rows|length }} shown</span>
+      <span data-lc-component="count">{% if truncated_n %}{{ shown_n }} of {{ total_n }} shown{% else %}{{ shown_n }} shown{% endif %}</span>
     </div>
     {% if report_rows %}
     <div data-lc-component="table-wrap">

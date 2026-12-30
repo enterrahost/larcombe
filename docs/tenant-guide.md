@@ -167,12 +167,16 @@ On a list page, **Import CSV** accepts UTF-8 text with this exact header row:
 email,first_name,last_name,company,country
 ```
 
-Only those five columns are accepted. Limits: at most **500 rows**, at most
-**2 MiB** of CSV read (a request larger than **3 MiB** is rejected before
-parsing). Invalid rows are reported as rejected with a reason; duplicate
-addresses (in the file or already in the list) are reported as duplicates.
-Nothing is silently dropped: review the per-row report. A CSV import is
-audited (`list.import_failed` on failure, with a safe reason code).
+Only those five columns are accepted. Limits: at most **10,000 data rows**, at
+most **10 MiB** of CSV read (a request larger than **12 MiB** is rejected
+before parsing; larger uploads must also fit the reverse proxy's portal body
+limit, **12m** in the supplied nginx configuration). Invalid rows are reported
+as rejected with a reason; duplicate addresses (in the file or already in
+contacts) are reported as duplicates. Nothing is silently dropped: JSON responses
+include every row; the HTML report shows up to **2,000 rows** (rejected and
+duplicate rows prioritised, then accepted rows) and states when it is truncated, with
+summary counts always covering the whole file. A CSV import is audited
+(`list.import_failed` on failure, with a safe reason code).
 
 ### POPIA sticky marks
 
