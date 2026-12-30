@@ -82,6 +82,10 @@ def build_parser() -> argparse.ArgumentParser:
     upgrade_parser.add_argument("policy_id", help="Policy id.")
     upgrade_parser.add_argument("--to-version", required=True, help="Target module version.")
     upgrade_parser.add_argument("--tenant", default=None, help="Tenant slug for RLS-scoped access.")
+    dispatch_parser = subparsers.add_parser(
+        "dispatch", help="Run the G5 pre-flight re-assessor and lease-expiry reaper."
+    )
+    dispatch_parser.add_argument("--once", action="store_true", help="Run one pass and exit.")
     return parser
 
 
@@ -369,5 +373,45 @@ def main(argv: Sequence[str] | None = None) -> int:
         except (ValueError, LookupError, RuntimeError) as exc:
             print(f"larcombe policies {args.policies_command}: {exc}", file=sys.stderr)
             return 1
+    if args.command == "dispatch":
+        import time
+
+        from sqlalchemy import create_engine
+
+        from larcombe_core import clock
+        from larcombe_core.config import Settings
+        from larcombe_core.crypto import FieldCipher
+        from larcombe_core.db.runtime_role import assert_runtime_role
+        from larcombe_core.g5.dispatch import dispatch_once
+
+        try:
+            settings = Settings()
+            if not settings.database_url:
+                raise RuntimeError("LARCOMBE_DATABASE_URL is required for dispatch")
+            engine = create_engine(settings.database_url)
+            assert_runtime_role(engine)
+            cipher = FieldCipher.from_settings(settings)
+        except (ValueError, RuntimeError) as exc:
+            if "engine" in locals():
+                engine.dispose()
+            print(f"larcombe dispatch: {exc}", file=sys.stderr)
+            return 1
+        try:
+            while True:
+                counts = dispatch_once(engine, settings, cipher, clock.now())
+                if args.once:
+                    print(
+                        f"dispatch: tenants={counts['tenants']} reaped={counts['reaped']} "
+                        f"preflighted={counts['preflighted']}"
+                    )
+                    return 0
+                time.sleep(settings.dispatch_interval_seconds)
+        except KeyboardInterrupt:
+            return 0
+        except Exception as exc:
+            print(f"larcombe dispatch: {type(exc).__name__}", file=sys.stderr)
+            return 1
+        finally:
+            engine.dispose()
     parser.print_help()
     return 0

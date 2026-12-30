@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Campaigns · Larcombe{% endblock %}
+{% block page_id %}campaigns{% endblock %}
+{% block content %}
+{% set status_variants = {'active': 'success', 'paused': 'warning', 'archived': 'info'} %}
+{% set state_rows = [('draft', 'Draft'), ('approved', 'Approved'), ('held', 'Held'), ('pending_review', 'Needs review'), ('dispatched', 'Dispatched'), ('possibly_sent', 'Possibly sent'), ('sent', 'Sent'), ('failed', 'Failed'), ('replied', 'Replied')] %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Outreach</p>
+    <div data-lc-component="section-header">
+      <h1 data-lc-component="heading" data-lc-level="1">Campaigns</h1>
+      {% if can_manage %}
+      <div data-lc-component="actions">
+        <a data-lc-component="button" data-lc-variant="primary" data-lc-size="small" href="{{ request.url_for('campaign_new') }}">New campaign</a>
+      </div>
+      {% endif %}
+    </div>
+    <p data-lc-component="muted">A campaign binds a list, its current compliance policy and a plain-text message template. Activating a campaign creates draft messages; every message still needs an operator to approve it.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% if not can_manage|default(false) %}
+  <p data-lc-component="alert" data-lc-variant="info">You have read-only access to campaigns.</p>
+  {% endif %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Your campaigns</h2>
+      <span data-lc-component="count">{{ total|default(0) }} in total</span>
+    </div>
+    {% if campaigns|default([]) %}
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table">
+        <thead>
+          <tr><th>Name</th><th>Status</th><th>List</th><th>Policy</th><th>Kind</th><th>Messages</th><th><span data-lc-component="visually-hidden">Actions</span></th></tr>
+        </thead>
+        <tbody>
+          {% for c in campaigns %}
+          {% set mc = c.counts if c.counts is defined and c.counts else {} %}
+          <tr data-lc-campaign-row>
+            <td><a href="{{ request.url_for('campaign_detail', campaign_id=c.id) }}">{{ c.name }}</a></td>
+            <td><span data-lc-component="badge" data-lc-variant="{{ status_variants.get(c.status, 'info') }}">{{ c.status|capitalize }}</span></td>
+            <td>{{ c.list_name|default('—') }}</td>
+            <td>{{ c.policy_name|default('—') }}</td>
+            <td>{{ c.message_kind|default('—') }}</td>
+            <td>
+              {% set ns = namespace(parts=[]) %}
+              {% for key, label in state_rows %}
+                {% if mc.get(key, 0) %}{% set ns.parts = ns.parts + [label ~ ' ' ~ mc.get(key)] %}{% endif %}
+              {% endfor %}
+              {% if ns.parts %}{{ ns.parts|join(' · ') }}{% else %}<span data-lc-component="muted">No messages</span>{% endif %}
+            </td>
+            <td><a href="{{ request.url_for('campaign_detail', campaign_id=c.id) }}">Open</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p data-lc-component="empty">No campaigns yet. A campaign needs a list with a current compliance policy whose module is available. Start from <a href="{{ request.url_for('lists_index') }}">Lists</a> and <a href="{{ request.url_for('policies_index') }}">Policies</a>.</p>
+    {% endif %}
+    {% set page_path = request.url_for('campaigns_index') %}
+    {% set page_query = {} %}
+    {% include "partials/pagination.html" %}
+  </section>
+</div>
+{% endblock %}

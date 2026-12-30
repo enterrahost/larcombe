@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% set is_new = not campaign %}
+{% set v_name = values.name if values is defined and values.name is defined and values.name is not none else (campaign.name if campaign and campaign.name is defined else '') %}
+{% set v_list = values.list_id|string if values is defined and values.list_id is defined and values.list_id else '' %}
+{% set v_subject = values.subject if values is defined and values.subject is defined and values.subject is not none else ((campaign.template.subject if campaign.template is defined and campaign.template else campaign.subject|default('')) if campaign else '') %}
+{% set v_body = values.body if values is defined and values.body is defined and values.body is not none else ((campaign.template.body if campaign.template is defined and campaign.template else campaign.body|default('')) if campaign else '') %}
+{% block title %}{% if is_new %}New campaign{% else %}Edit {{ campaign.name }}{% endif %} · Campaigns · Larcombe{% endblock %}
+{% block page_id %}{% if is_new %}campaign-new{% else %}campaign-edit{% endif %}{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('campaigns_index') }}">Campaigns</a></p>
+    <h1 data-lc-component="heading" data-lc-level="1">{% if is_new %}New campaign{% else %}Edit campaign{% endif %}</h1>
+    {% if not is_new %}<p data-lc-component="muted">{{ campaign.name }}</p>{% endif %}
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% if errors is defined and errors %}
+  <p data-lc-component="alert" data-lc-variant="error" role="alert">Some fields need attention. Check the campaign details and try again.</p>
+  {% endif %}
+  {% if not is_new and campaign.status != 'draft' %}
+  <p data-lc-component="alert" data-lc-variant="warning">Only draft campaigns can be edited. This campaign is {{ campaign.status }}; its list, policy, message kind and template are fixed.</p>
+  {% endif %}
+
+  {% if is_new %}
+  {% if not lists|default([]) %}
+  <p data-lc-component="empty">No eligible lists are available. A campaign needs a list with a compliance policy whose module is available. <a href="{{ request.url_for('lists_index') }}">Open Lists</a> or <a href="{{ request.url_for('policies_index') }}">Policies</a>.</p>
+  {% else %}
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Campaign details and template</h2>
+    <form method="post" action="{{ request.url_for('campaign_create') }}" data-lc-form="campaign-create" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div data-lc-component="form-grid">
+        <div data-lc-component="field">
+          <label for="campaign-name">Campaign name</label>
+          <input id="campaign-name" name="name" type="text" maxlength="200" value="{{ v_name }}" required>
+        </div>
+        <div data-lc-component="field">
+          <label for="campaign-list">List</label>
+          <select id="campaign-list" name="list_id" required>
+            <option value="">Choose a list</option>
+            {% for l in lists %}
+            <option value="{{ l.id }}"{% if v_list and l.id|string == v_list %} selected{% endif %}>{{ l.name }} — {{ l.policy_name }} ({{ l.module_id }}, {{ l.message_kind }})</option>
+            {% endfor %}
+          </select>
+          <p data-lc-component="hint">The campaign uses the list's current policy. The message kind is derived from that policy's module: <code data-lc-component="code">consent_request</code> for a one-shot module, otherwise <code data-lc-component="code">sequence</code>.</p>
+        </div>
+      </div>
+      <div data-lc-component="field">
+        <label for="campaign-subject">Subject</label>
+        <input id="campaign-subject" name="subject" type="text" maxlength="200" value="{{ v_subject }}" required>
+        <p data-lc-component="hint">Up to 200 characters. Merge variables are replaced when the message is materialised.</p>
+      </div>
+      <div data-lc-component="field">
+        <label for="campaign-body">Body</label>
+        <textarea id="campaign-body" name="body" rows="12" maxlength="10000" required>{{ v_body }}</textarea>
+        <p data-lc-component="hint">Up to 10,000 characters. Plain text only; HTML is not interpreted. The opt-out line, postal address and legal name are appended automatically from the policy and sender identity, so you do not need to repeat them.</p>
+      </div>
+      {% include "campaigns/_merge_help.html" %}
+      <div data-lc-component="form-actions">
+        <button type="submit" data-lc-component="button" data-lc-variant="primary">Create campaign</button>
+        <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('campaigns_index') }}">Cancel</a>
+      </div>
+    </form>
+    <p data-lc-component="hint">The campaign starts as a draft. After saving, open it to preview it for a contact, then activate it to create draft messages. Activation never approves a message.</p>
+  </section>
+  {% endif %}
+  {% else %}
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Campaign details</h2>
+    <dl data-lc-component="details">
+      <div><dt>List</dt><dd>{{ campaign.list_name|default('—') }}</dd></div>
+      <div><dt>Policy</dt><dd>{{ campaign.policy_name|default('—') }}</dd></div>
+      <div><dt>Message kind</dt><dd><span data-lc-component="badge">{{ campaign.message_kind|default('—') }}</span></dd></div>
+      <div><dt>Status</dt><dd><span data-lc-component="badge">{{ campaign.status|capitalize }}</span></dd></div>
+    </dl>
+    <p data-lc-component="hint">The list, policy and message kind are fixed once a campaign exists. To send under a different list or policy, archive this campaign and create a new one.</p>
+  </section>
+
+  {% if campaign.status == 'draft' %}
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Message template</h2>
+    <form method="post" action="{{ request.url_for('campaign_update', campaign_id=campaign.id) }}" data-lc-form="campaign-template" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}">
+      <div data-lc-component="field">
+        <label for="campaign-name-edit">Campaign name</label>
+        <input id="campaign-name-edit" name="name" type="text" maxlength="200" value="{{ v_name }}" required>
+      </div>
+      <div data-lc-component="field">
+        <label for="campaign-subject">Subject</label>
+        <input id="campaign-subject" name="subject" type="text" maxlength="200" value="{{ v_subject }}" required>
+        <p data-lc-component="hint">Up to 200 characters. Merge variables are replaced when the message is materialised.</p>
+      </div>
+      <div data-lc-component="field">
+        <label for="campaign-body">Body</label>
+        <textarea id="campaign-body" name="body" rows="12" maxlength="10000" required>{{ v_body }}</textarea>
+        <p data-lc-component="hint">Up to 10,000 characters. Plain text only; HTML is not interpreted. The opt-out line, postal address and legal name are appended automatically from the policy and sender identity, so you do not need to repeat them.</p>
+      </div>
+      {% include "campaigns/_merge_help.html" %}
+      <div data-lc-component="form-actions">
+        <button type="submit" data-lc-component="button" data-lc-variant="primary">Save changes</button>
+        <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('campaign_preview', campaign_id=campaign.id) }}">Preview</a>
+        <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('campaign_detail', campaign_id=campaign.id) }}">Cancel</a>
+      </div>
+    </form>
+    <p data-lc-component="hint">Preview renders the template for a contact in the list without creating messages, claims or compliance decisions.</p>
+  </section>
+  {% else %}
+  <div data-lc-component="form-actions">
+    <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('campaign_preview', campaign_id=campaign.id) }}">Preview</a>
+    <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('campaign_detail', campaign_id=campaign.id) }}">Back to campaign</a>
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

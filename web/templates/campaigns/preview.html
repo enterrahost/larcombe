@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Preview {{ campaign.name }} · Campaigns · Larcombe{% endblock %}
+{% block page_id %}campaign-preview{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('campaign_detail', campaign_id=campaign.id) }}">{{ campaign.name }}</a></p>
+    <h1 data-lc-component="heading" data-lc-level="1">Preview</h1>
+    <p data-lc-component="muted">Preview renders the template and footer for a contact on the fly. It creates no messages, takes no claim and records no compliance decision.</p>
+  </header>
+
+  <p data-lc-component="alert" data-lc-variant="info">Preview only. Opening this page or changing the contact never activates the campaign, approves a message or changes any compliance state.</p>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <dl data-lc-component="details">
+      <div><dt>Campaign</dt><dd>{{ campaign.name }}</dd></div>
+      <div><dt>Status</dt><dd><span data-lc-component="badge">{{ campaign.status|capitalize }}</span></dd></div>
+      <div><dt>List</dt><dd>{{ campaign.list_name|default('—') }}</dd></div>
+      <div><dt>Policy</dt><dd>{{ campaign.policy_name|default('—') }}</dd></div>
+      <div><dt>Message kind</dt><dd>{{ campaign.message_kind|default('—') }}</dd></div>
+    </dl>
+
+    {% if contacts|default([]) %}
+    <form method="get" action="{{ request.url_for('campaign_preview', campaign_id=campaign.id) }}" data-lc-form="preview-pick">
+      <div data-lc-component="form-grid">
+        <div data-lc-component="field">
+          <label for="preview-contact">Contact to preview</label>
+          <select id="preview-contact" name="contact_id">
+            <option value="">First members of the list</option>
+            {% for c in contacts %}
+            <option value="{{ c.id }}"{% if selected_contact_id is defined and selected_contact_id and c.id|string == selected_contact_id|string %} selected{% endif %}>{{ c.email }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <button type="submit" data-lc-component="button" data-lc-variant="secondary">Show preview</button>
+    </form>
+    {% else %}
+    <p data-lc-component="empty">The list has no contacts to preview yet. Add contacts to the list first.</p>
+    {% endif %}
+  </section>
+
+  {% if preview_error is defined and preview_error %}
+  <p data-lc-component="alert" data-lc-variant="warning" role="alert">{{ preview_error }}</p>
+  {% endif %}
+
+  {% for p in previews|default([]) %}
+  <article data-lc-component="card" data-lc-variant="plain" data-lc-preview data-lc-preview-contact="{{ p.contact_id }}">
+    <div data-lc-component="section-header">
+      <h2>Message for {{ p.email }}</h2>
+      <span data-lc-component="badge">Preview</span>
+    </div>
+    {% if p.fallbacks is defined and p.fallbacks %}
+    <p data-lc-component="alert" data-lc-variant="info">Fallbacks used: {{ p.fallbacks|join('; ') }}</p>
+    {% endif %}
+    <dl data-lc-component="details">
+      <div><dt>To</dt><dd>{{ p.email }}</dd></div>
+      <div><dt>Sender</dt><dd>{{ p.sender_name|default('—') }}</dd></div>
+      <div><dt>Legal name</dt><dd>{{ p.legal_name|default('—') }}</dd></div>
+    </dl>
+    <div data-lc-component="field">
+      <span data-lc-component="label">Subject</span>
+      <p data-lc-component="message-subject">{{ p.subject }}</p>
+    </div>
+    <div data-lc-component="field">
+      <span data-lc-component="label">Complete letter body</span>
+      <pre data-lc-component="letter">{{ p.body }}</pre>
+    </div>
+    <p data-lc-component="hint">The opt-out line, postal address and legal name are appended automatically from the policy and sender identity.</p>
+  </article>
+  {% else %}
+  <p data-lc-component="empty">{% if preview_error is defined and preview_error %}No preview is available for that contact.{% else %}No contacts are in the list, so there is nothing to preview yet.{% endif %}</p>
+  {% endfor %}
+
+  <div data-lc-component="form-actions">
+    {% if campaign.status == 'draft' and can_manage|default(false) %}
+    <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('campaign_edit', campaign_id=campaign.id) }}">Edit template</a>
+    {% endif %}
+    <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('campaign_detail', campaign_id=campaign.id) }}">Back to campaign</a>
+  </div>
+</div>
+{% endblock %}

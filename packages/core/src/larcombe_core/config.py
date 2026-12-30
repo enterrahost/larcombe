@@ -10,8 +10,10 @@ explicitly and refuse to touch the staging database.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -66,3 +68,43 @@ class Settings(BaseSettings):
     )
     lockout_minutes: int = Field(default=15, validation_alias="LARCOMBE_LOCKOUT_MINUTES")
     ip_max_failures: int = Field(default=30, validation_alias="LARCOMBE_IP_MAX_FAILURES")
+
+    # G5 dispatch, pacing and worker API settings.
+    hourly_pace: Literal[20, 50, 100] = Field(
+        default=20, validation_alias="LARCOMBE_HOURLY_PACE"
+    )
+    daily_cap: int = Field(
+        default=200, ge=1, le=10_000, validation_alias="LARCOMBE_DAILY_CAP"
+    )
+    tenant_timezone: str = Field(default="UTC", validation_alias="LARCOMBE_TENANT_TIMEZONE")
+    dispatch_interval_seconds: int = Field(
+        default=15, ge=1, validation_alias="LARCOMBE_DISPATCH_INTERVAL_SECONDS"
+    )
+    preflight_batch: int = Field(
+        default=20, ge=1, validation_alias="LARCOMBE_PREFLIGHT_BATCH"
+    )
+    lease_seconds: int = Field(
+        default=120, ge=30, le=3600, validation_alias="LARCOMBE_LEASE_SECONDS"
+    )
+    delivery_max_attempts: int = Field(
+        default=3, ge=1, le=5, validation_alias="LARCOMBE_DELIVERY_MAX_ATTEMPTS"
+    )
+    retry_backoff_seconds: int = Field(
+        default=300, ge=1, validation_alias="LARCOMBE_RETRY_BACKOFF_SECONDS"
+    )
+    worker_rate_limit_per_minute: int = Field(
+        default=60, ge=1, le=600,
+        validation_alias="LARCOMBE_WORKER_RATE_LIMIT_PER_MINUTE",
+    )
+    worker_token_secret: SecretStr | None = Field(
+        default=None, validation_alias="LARCOMBE_WORKER_TOKEN_SECRET"
+    )
+
+    @field_validator("tenant_timezone")
+    @classmethod
+    def _valid_tenant_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("tenant_timezone must be a valid IANA timezone name") from None
+        return value

@@ -1,0 +1,17 @@
+# Run one dispatcher pass every 30 seconds. The pass reaps expired leases and
+# pre-flights approved due messages; it never leases or sends mail itself.
+# Missed runs after downtime are not replayed: the next pass is idempotent and
+# reaps any expired leases. Enable only this timer, not the oneshot service.
+
+[Unit]
+Description=Run the Larcombe dispatcher every 30 seconds
+Documentation=https://github.com/enterrahost/larcombe
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=larcombe-dispatch.service
+
+[Install]
+WantedBy=timers.target

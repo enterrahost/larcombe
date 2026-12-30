@@ -1591,6 +1591,49 @@ def test_delivery_failed_requires_persisted_definitive_evidence(
         session.close()
 
 
+def test_release_evidence_must_match_current_lease_key(
+    owner_engine, cipher, make_tenant
+) -> None:
+    """Old attempt evidence cannot release a claim for a newer retry lease key."""
+    tenant_id = make_tenant()
+    session, repo = _session(owner_engine, tenant_id, cipher)
+    try:
+        policy = _popia_policy(repo)
+        list_row = _list(repo, policy)
+        contact = _contact(repo, email="lease-key@acme.example")
+        repo.add_list_member(list_row.id, contact.id)
+        campaign = _campaign(repo, list_row, policy, "consent_request")
+        message = _message(repo, campaign, contact, policy, kind="consent_request")
+        session.commit()
+        engine = ComplianceEngine(repo, cipher)
+        assert engine.assess_message(message.id).allowed is True
+        message = repo.get(Message, message.id)
+        repo.update(Message, message.id, idempotency_key="lease:new-attempt")
+        repo.add_delivery_event(
+            message_id=message.id, status="failed", definitive=True,
+            idempotency_key="lease:old-attempt",
+        )
+        session.commit()
+        old = engine.handle_event("delivery_failed", message_id=message.id)
+        assert old.reason_code is None
+        with Session(owner_engine) as check:
+            bind_tenant(check, tenant_id)
+            claim = check.scalars(select(LedgerOneShot)).one()
+            assert claim.state == "claimed"
+        repo.add_delivery_event(
+            message_id=message.id, status="failed", definitive=True,
+            idempotency_key="lease:new-attempt",
+        )
+        session.commit()
+        engine.handle_event("delivery_failed", message_id=message.id)
+        with Session(owner_engine) as check:
+            bind_tenant(check, tenant_id)
+            claim = check.scalars(select(LedgerOneShot)).one()
+            assert claim.state == "released"
+    finally:
+        session.close()
+
+
 def test_alias_reply_with_suppressed_replying_address_is_refused(
     owner_engine, cipher, make_tenant
 ) -> None:

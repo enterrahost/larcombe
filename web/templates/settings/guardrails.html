@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Guardrails · Settings · Larcombe{% endblock %}
+{% block page_id %}settings-guardrails{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Settings</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Pacing guardrails</h1>
+    <p data-lc-component="muted">These limits apply to every worker token in this workspace. The dispatcher leases at most one message at a time and never bursts after an idle period.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% include "settings/_tabs.html" %}
+  {% if not can_manage|default(false) %}
+  <p data-lc-component="alert" data-lc-variant="info">You have read-only access. Changing pacing requires an owner or operator.</p>
+  {% endif %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Pacing, daily cap and timezone</h2>
+    {% if can_manage|default(false) %}
+    {% set p = pacing|default({}) %}
+    <form method="post" action="{{ request.url_for('guardrails_update') }}" data-lc-form="guardrails-update" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div data-lc-component="form-grid">
+        <div data-lc-component="field">
+          <label for="guardrails-per-hour">Messages per hour</label>
+          <select id="guardrails-per-hour" name="per_hour" required>
+            {% for preset in presets|default([20, 50, 100]) %}
+            <option value="{{ preset }}"{% if p.per_hour|default(20)|string == preset|string %} selected{% endif %}>{{ preset }} per hour{% if preset == 20 %} (180 s spacing){% elif preset == 50 %} (72 s spacing){% elif preset == 100 %} (36 s spacing){% endif %}</option>
+            {% endfor %}
+          </select>
+          <p data-lc-component="hint">Minimum spacing is 3600 / per_hour seconds. A long idle period does not release a burst.</p>
+        </div>
+        <div data-lc-component="field">
+          <label for="guardrails-daily-cap">Daily cap</label>
+          <input id="guardrails-daily-cap" name="daily_cap" type="number" min="1" max="10000" step="1" value="{{ p.daily_cap|default(200) }}" required>
+          <p data-lc-component="hint">Distinct messages per tenant-local calendar day, from 1 to 10,000. A retry of the same message does not count again that day.</p>
+        </div>
+        <div data-lc-component="field">
+          <label for="guardrails-timezone">Timezone</label>
+          <input id="guardrails-timezone" name="timezone" type="text" maxlength="64" value="{{ p.timezone|default('UTC') }}" placeholder="Africa/Johannesburg" required>
+          <p data-lc-component="hint">An IANA timezone name, for example <code data-lc-component="code">UTC</code> or <code data-lc-component="code">Africa/Johannesburg</code>. The daily cap resets at local midnight in this zone.</p>
+        </div>
+      </div>
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Save pacing</button>
+    </form>
+    {% else %}
+    {% set p = pacing|default({}) %}
+    <dl data-lc-component="details">
+      <div><dt>Messages per hour</dt><dd>{{ p.per_hour|default('—') }}</dd></div>
+      <div><dt>Daily cap</dt><dd>{{ p.daily_cap|default('—') }}</dd></div>
+      <div><dt>Timezone</dt><dd>{{ p.timezone|default('—') }}</dd></div>
+    </dl>
+    {% endif %}
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Connection limits</h2>
+    <dl data-lc-component="details">
+      <div><dt>Current portal client IP</dt><dd><code data-lc-component="code" data-lc-current-ip>{{ current_ip|default('unknown') }}</code></dd></div>
+      <div><dt>Worker allowlist</dt><dd><a href="{{ request.url_for('settings_workers') }}">Manage worker tokens and IP allowlist</a></dd></div>
+    </dl>
+    <p data-lc-component="hint">{{ whoami_hint|default('The worker allowlist is separate from the portal IP restriction. The Sender App whoami diagnostic (GET /api/v1/whoami) reports the egress IP to add to the worker allowlist.') }}</p>
+    <p data-lc-component="hint">Pacing, the daily cap, timezone and IP allowlist are stored per workspace; changes require a fresh identity check and are recorded in the audit log.</p>
+  </section>
+</div>
+{% endblock %}

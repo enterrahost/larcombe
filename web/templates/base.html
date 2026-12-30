@@ -21,6 +21,9 @@
         <a href="{{ request.url_for('lists_index') }}"{% if current_path == '/lists' or current_path.startswith('/lists/') %} aria-current="page"{% endif %}>Lists</a>
         <a href="{{ request.url_for('contacts_index') }}"{% if current_path == '/contacts' or current_path.startswith('/contacts/') %} aria-current="page"{% endif %}>Contacts</a>
         <a href="{{ request.url_for('policies_index') }}"{% if current_path == '/policies' or current_path.startswith('/policies/') %} aria-current="page"{% endif %}>Policies</a>
+        <a href="{{ request.url_for('campaigns_index') }}"{% if current_path == '/campaigns' or current_path.startswith('/campaigns/') or current_path.startswith('/messages/') %} aria-current="page"{% endif %}>Campaigns</a>
+        <a href="{{ request.url_for('review_index') }}"{% if current_path == '/review' or current_path.startswith('/review/') %} aria-current="page"{% endif %}>Review</a>
+        <a href="{{ request.url_for('settings_guardrails') }}"{% if current_path == '/settings/guardrails' or current_path.startswith('/settings/workers') %} aria-current="page"{% endif %}>Settings</a>
         <a href="{{ request.url_for('sessions_page') }}"{% if current_path == '/account/sessions' %} aria-current="page"{% endif %}>Sessions</a>
       </nav>
       <div data-lc-component="account-chip">

@@ -19,8 +19,11 @@ the binding product rules.
 **Status:** Gates G0 (repository, tooling, CI), G1 (schema, tenancy,
 encryption v0), G2 (passkey/TOTP authentication, sessions, step-up, IP
 allowlists and the initial auth UI), G3 (lists, contacts, CSV import,
-policies and sticky marks) and G4 (compliance engine, CAN-SPAM and POPIA
-modules, source-cited explanations) are complete; no release exists yet.
+policies and sticky marks), G4 (compliance engine, CAN-SPAM and POPIA
+modules, source-cited explanations) and G5 (campaigns, operator approval,
+dispatcher and pacing, worker API and tenant Sender App over SMTP) are
+complete; no release exists yet. Automated reply intake, unsubscribe and
+DNS diagnostics arrive in G6.
 For the gate sequence and current sign-off state see
 [IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md)
 and [docs/checkpoints-log.md](docs/checkpoints-log.md).

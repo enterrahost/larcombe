@@ -1,0 +1,52 @@
+# Larcombe dispatcher: pre-flight re-assessor and lease-expiry reaper
+# (ADR 0007 section 5.2). It is not a lease point; GET /api/v1/outbox/next is
+# the single lease point.
+#
+# The provided timer runs this oneshot service every 30 seconds with
+# `larcombe dispatch --once` (one pass). Run without --once, the command is a
+# loop with interval LARCOMBE_DISPATCH_INTERVAL_SECONDS (default 15 s); that
+# alternative is for a long-running service, not this timer.
+#
+# Install on the host after the workspace has been synced at
+# /opt/larcombe/app and the env file exists at /opt/larcombe/env/app.env:
+#   sudo install -m 0644 deploy/larcombe-dispatch.service /etc/systemd/system/
+#   sudo install -m 0644 deploy/larcombe-dispatch.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now larcombe-dispatch.timer
+# Enable only the timer; the oneshot service does not need [Install].
+#
+# EnvironmentFile: the same app.env as the web service. The dispatcher uses
+# LARCOMBE_DATABASE_URL (the non-owner larcombe_app runtime role), never
+# LARCOMBE_ADMIN_DATABASE_URL. Per-tenant work is bounded by
+# LARCOMBE_PREFLIGHT_BATCH (default 20) and pacing rules; suspended/terminated
+# tenants and paused/archived campaigns are skipped.
+#
+# Service account: this unit runs as the dedicated, unprivileged `larcombe`
+# account, which the deployment creates (for example with useradd --system).
+# Adjust User=/Group= to the host's own service account if it differs. The
+# account must be able to read the app and write the logs directory; systemd
+# reads EnvironmentFile as root before dropping privileges, so the env file
+# may stay mode 0600.
+
+[Unit]
+Description=Larcombe dispatcher (pre-flight and lease-expiry reaper)
+Documentation=https://github.com/enterrahost/larcombe
+After=network-online.target postgresql@16-main.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=larcombe
+Group=larcombe
+WorkingDirectory=/opt/larcombe/app
+EnvironmentFile=/opt/larcombe/env/app.env
+ExecStart=/opt/larcombe/venv/bin/larcombe dispatch --once
+TimeoutStartSec=60
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# The dispatcher writes to the journal only; this optional directory is ignored
+# by systemd when it does not exist on the host.
+ReadWritePaths=-/opt/larcombe/logs

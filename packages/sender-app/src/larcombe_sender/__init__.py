@@ -1,8 +1,9 @@
 """Larcombe Sender App.
 
-The tenant-side worker that pulls work over HTTPS, sends through the tenant's
-own provider and reports delivery and replies is implemented from G5. This
-package exists from G0 so workspace imports and packaging are exercised.
+The tenant-side worker that pulls leases over outbound HTTPS, sends through
+the tenant's own SMTP provider and reports delivery outcomes. It holds the
+tenant's provider credentials locally and never listens for inbound
+connections; the control plane never receives those credentials.
 """
 
 __version__ = "0.1.0"

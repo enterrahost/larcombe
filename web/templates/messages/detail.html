@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% set state_variants = {'draft': 'info', 'approved': 'success', 'held': 'warning', 'pending_review': 'warning', 'dispatched': 'info', 'sent': 'success', 'possibly_sent': 'danger', 'failed': 'danger', 'replied': 'success'} %}
+{% set decision_variants = {'allowed': 'success', 'denied': 'danger', 'held': 'warning'} %}
+{% block title %}Message {{ message.id }} · Larcombe{% endblock %}
+{% block page_id %}message-detail{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('campaign_detail', campaign_id=message.campaign_id) }}">{{ message.campaign_name|default('Campaign') }}</a></p>
+    <div data-lc-component="section-header">
+      <h1 data-lc-component="heading" data-lc-level="1">Message</h1>
+      <span data-lc-component="badge" data-lc-variant="{{ state_variants.get(message.state, 'info') }}">{{ message.state|replace('_', ' ')|capitalize }}</span>
+    </div>
+    <p data-lc-component="muted">Read-only. This page never sends, retries or approves a message.</p>
+  </header>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Delivery state</h2>
+    <dl data-lc-component="details">
+      <div><dt>Recipient</dt><dd>{{ message.display_name|default('—') }}<br><span data-lc-component="muted">{{ message.email }}</span></dd></div>
+      <div><dt>Campaign</dt><dd><a href="{{ request.url_for('campaign_detail', campaign_id=message.campaign_id) }}">{{ message.campaign_name|default('—') }}</a></dd></div>
+      <div><dt>Message kind</dt><dd>{{ message.message_kind|default('—') }}</dd></div>
+      <div><dt>Policy</dt><dd>{{ message.policy_name|default('—') }}</dd></div>
+      <div><dt>Module</dt><dd>{{ message.module_id|default('—') }}{% if message.module_version %} <span data-lc-component="muted">v{{ message.module_version }}</span>{% endif %}</dd></div>
+      <div><dt>Attempts</dt><dd>{{ message.attempt_count|default(0) }}</dd></div>
+      <div><dt>Created</dt><dd>{{ message.created_at|default('—') }}</dd></div>
+      <div><dt>Approved</dt><dd>{{ message.approved_at|default('—') }}</dd></div>
+      <div><dt>Dispatched</dt><dd>{{ message.dispatched_at|default('—') }}</dd></div>
+      <div><dt>Sent</dt><dd>{{ message.sent_at|default('—') }}</dd></div>
+      <div><dt>Lease expires</dt><dd>{{ message.lease_expires_at|default('—') }}</dd></div>
+      <div><dt>Next available</dt><dd>{{ message.next_available_at|default('—') }}</dd></div>
+      <div><dt>Provider message id</dt><dd>{% if message.provider_message_id %}<code data-lc-component="code">{{ message.provider_message_id }}</code>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+      <div><dt>Hold / error</dt><dd>{% if message.error %}<code data-lc-component="code">{{ message.error }}</code>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
+    </dl>
+    <p data-lc-component="hint">Message id <code data-lc-component="code">{{ message.id }}</code></p>
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Subject and body</h2>
+    <p data-lc-component="hint">Shown only to authorised users in this workspace. Message content is never written to audit or compliance events.</p>
+    <div data-lc-component="field">
+      <span data-lc-component="label">Subject</span>
+      <p data-lc-component="message-subject">{{ message.subject }}</p>
+    </div>
+    <div data-lc-component="field">
+      <span data-lc-component="label">Complete letter body</span>
+      <pre data-lc-component="letter">{{ message.body }}</pre>
+    </div>
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Compliance decisions</h2>
+      <span data-lc-component="count">{{ decisions|default([])|length }} shown</span>
+    </div>
+    {% if decisions|default([]) %}
+    <ol data-lc-component="decision-list">
+      {% for e in decisions %}
+      <li data-lc-component="decision" data-lc-event data-lc-event-type="{{ e.event_type }}">
+        <div data-lc-component="decision-header">
+          {% if e.decision %}<span data-lc-component="badge" data-lc-variant="{{ decision_variants.get(e.decision, 'info') }}">{{ e.decision|capitalize }}</span>{% else %}<span data-lc-component="badge">Recorded</span>{% endif %}
+          <span data-lc-component="event-type">{{ e.event_type }}</span>
+          <time data-lc-component="event-time" datetime="{{ e.created_at }}">{{ (e.created_at|string)[:19]|replace('T', ' ') }} UTC</time>
+        </div>
+        <dl data-lc-component="details">
+          {% if e.reason_code %}<div><dt>Reason</dt><dd><code data-lc-component="code">{{ e.reason_code }}</code></dd></div>{% endif %}
+          <div><dt>Module</dt><dd>{{ e.module_id|default(message.module_id) }}{% if e.module_version %} <span data-lc-component="muted">v{{ e.module_version }}</span>{% endif %}</dd></div>
+        </dl>
+        {% if e.explanation %}<p data-lc-component="explanation">{{ e.explanation }}</p>{% endif %}
+        {% if e.sources is defined and e.sources %}
+        <ul data-lc-component="citations" aria-label="Cited sources">
+          {% for s in e.sources %}
+          <li>
+            <a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.title }}</a>
+            {% if s.official %}<span data-lc-component="badge" data-lc-variant="success">Official</span>{% endif %}
+            <span data-lc-component="citation-url">{{ s.url }}</span>
+          </li>
+          {% endfor %}
+        </ul>
+        {% elif e.source_ids is defined and e.source_ids %}
+        <p data-lc-component="hint">Cited source ids recorded for this event: {{ e.source_ids|join(', ') }}. Their details are not available for the pinned module version.</p>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p data-lc-component="empty">No compliance decisions have been recorded for this message yet.</p>
+    {% endif %}
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Delivery events</h2>
+      <span data-lc-component="count">{{ delivery_events|default([])|length }} shown</span>
+    </div>
+    {% if delivery_events|default([]) %}
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table" data-lc-delivery-events>
+        <thead><tr><th>Reported</th><th>Status</th><th>Definitive</th><th>Provider message id</th><th>Error</th></tr></thead>
+        <tbody>
+          {% for d in delivery_events %}
+          <tr>
+            <td>{{ d.reported_at|default('—') }}</td>
+            <td>{{ d.status|default('—') }}</td>
+            <td>{% if d.definitive is defined and d.definitive is not none %}{{ 'Yes' if d.definitive else 'No' }}{% else %}—{% endif %}</td>
+            <td>{% if d.provider_message_id %}<code data-lc-component="code">{{ d.provider_message_id }}</code>{% else %}<span data-lc-component="muted">—</span>{% endif %}</td>
+            <td>{% if d.error %}<code data-lc-component="code">{{ d.error }}</code>{% else %}<span data-lc-component="muted">—</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p data-lc-component="empty">No delivery events have been reported for this message.</p>
+    {% endif %}
+    <p data-lc-component="hint">Provider errors are shown sanitised. A possibly sent message is never retried automatically.</p>
+  </section>
+
+  <div data-lc-component="form-actions">
+    <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('campaign_detail', campaign_id=message.campaign_id) }}">Back to campaign</a>
+    <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('review_index') }}">Review queue</a>
+    {% if audit_url is defined and audit_url %}<a data-lc-component="button" data-lc-variant="quiet" href="{{ audit_url }}">Audit trail</a>{% endif %}
+  </div>
+</div>
+{% endblock %}

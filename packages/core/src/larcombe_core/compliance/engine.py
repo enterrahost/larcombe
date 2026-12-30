@@ -54,6 +54,7 @@ from larcombe_core.db.models import (
     ReplyEvent,
     Tenant,
 )
+from larcombe_core.g5.identity import resolve_sender_identity
 from larcombe_core.recipients import email_domain, is_corporate_domain, registrable_domain
 
 CHANNEL = "email"
@@ -287,16 +288,7 @@ class ComplianceHost:
     def _sender_identity(
         self, tenant: Tenant, policy: CompliancePolicy | None
     ) -> dict[str, Any]:
-        config = dict(policy.config_json or {}) if policy is not None else {}
-        identity: dict[str, Any] = {
-            "legal_name": config.get("legal_name") or tenant.legal_name or tenant.display_name,
-            "postal_address": config.get("postal_address") or tenant.address or "",
-            "sender_name": config.get("sender_name") or tenant.display_name,
-        }
-        registration = config.get("registration_number") or tenant.registration_number
-        if registration:
-            identity["registration_number"] = registration
-        return identity
+        return resolve_sender_identity(tenant, policy)
 
     def _snapshot(
         self, email: str, *, exclude_message_id: object = None
@@ -1961,16 +1953,22 @@ class ComplianceHost:
         claim = self._claim_for_message(message_id)
         if claim is None or claim.state != "claimed":
             return False
-        evidence = self.session.scalar(
-            select(DeliveryEvent.id)
-            .where(
-                DeliveryEvent.tenant_id == self.tenant_id,
-                DeliveryEvent.message_id == _uuid(message_id, what="message id"),
-                DeliveryEvent.status == "failed",
-                DeliveryEvent.definitive.is_(True),
-            )
-            .limit(1)
+        message = self.repo.get(Message, _uuid(message_id, what="message id"))
+        if message is None:
+            return False
+        statement = select(DeliveryEvent.id).where(
+            DeliveryEvent.tenant_id == self.tenant_id,
+            DeliveryEvent.message_id == message.id,
+            DeliveryEvent.status == "failed",
+            DeliveryEvent.definitive.is_(True),
         )
+        if message.idempotency_key is not None:
+            # Release only on evidence for the current attempt; legacy G4
+            # messages with no lease key keep the any-definitive-event rule.
+            statement = statement.where(
+                DeliveryEvent.idempotency_key == message.idempotency_key
+            )
+        evidence = self.session.scalar(statement.limit(1))
         if evidence is None:
             return False
         self.repo.release_one_shot(claim.id)

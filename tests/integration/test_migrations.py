@@ -45,7 +45,7 @@ G1_TABLES = {
     "ledger_marks",
 }
 
-RLS_TABLES = G1_TABLES - {"tenants", "users", "memberships"}
+RLS_TABLES = (G1_TABLES - {"tenants", "users", "memberships"}) | {"worker_ip_allowlist"}
 
 APPEND_ONLY_TABLES = {
     "audit_log",

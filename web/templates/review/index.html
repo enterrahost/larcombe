@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% set current_state = state if state is defined and state else 'possibly_sent' %}
+{% set state_variants = {'possibly_sent': 'danger', 'held': 'warning', 'pending_review': 'warning', 'failed': 'danger', 'approved': 'success', 'sent': 'success'} %}
+{% set filters = [('possibly_sent', 'Possibly sent'), ('held', 'Held'), ('pending_review', 'Needs review'), ('failed', 'Failed')] %}
+{% block title %}Review queue · Larcombe{% endblock %}
+{% block page_id %}review{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Compliance</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Review queue</h1>
+    <p data-lc-component="muted">Messages whose delivery outcome is ambiguous are never retried automatically. Check with the provider or the recipient and pause the campaign if needed. This page is read-only: it offers no retry and no approval control.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% if current_state == 'possibly_sent' %}
+  <p data-lc-component="alert" data-lc-variant="warning">A possibly sent message may or may not have reached the recipient. It stays blocked from automatic retry and holds any POPIA one-shot claim. A human must decide what happens next.</p>
+  {% endif %}
+
+  <nav data-lc-component="tabs" aria-label="Review filters">
+    {% for key, label in filters %}
+    <a href="{{ request.url_for('review_index') }}?state={{ key }}"{% if current_state == key %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>{{ current_state|replace('_', ' ')|capitalize }} messages</h2>
+      <span data-lc-component="count">{{ total|default(0) }} in total</span>
+    </div>
+    {% if messages|default([]) %}
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table" data-lc-review-table>
+        <thead>
+          <tr><th>Campaign</th><th>Recipient</th><th>Message</th><th>State</th><th>Attempt</th><th>Dispatched / lease expires</th><th>Last delivery</th><th>Error</th><th><span data-lc-component="visually-hidden">Actions</span></th></tr>
+        </thead>
+        <tbody>
+          {% for m in messages %}
+          <tr data-lc-review-row data-lc-review-state="{{ m.state }}">
+            <td><a href="{{ request.url_for('campaign_detail', campaign_id=m.campaign_id) }}">{{ m.campaign_name|default('—') }}</a></td>
+            <td>{{ m.display_name|default(m.email) }}<br><span data-lc-component="muted">{{ m.email }}</span></td>
+            <td><a href="{{ request.url_for('message_detail', message_id=m.id) }}"><code data-lc-component="code">{{ m.id }}</code></a></td>
+            <td><span data-lc-component="badge" data-lc-variant="{{ state_variants.get(m.state, 'info') }}">{{ m.state|replace('_', ' ')|capitalize }}</span></td>
+            <td>{{ m.attempt_count|default('—') }}</td>
+            <td>{{ m.dispatched_at|default('—') }}<br><span data-lc-component="muted">Expires {{ m.lease_expires_at|default('—') }}</span></td>
+            <td>{% if m.last_delivery_status is defined and m.last_delivery_status %}{{ m.last_delivery_status }}{% if m.definitive is defined and m.definitive is not none %} · {{ 'definitive' if m.definitive else 'not definitive' }}{% endif %}{% if m.provider_message_id %}<br><code data-lc-component="code">{{ m.provider_message_id }}</code>{% endif %}{% else %}<span data-lc-component="muted">—</span>{% endif %}</td>
+            <td>{% if m.error %}<code data-lc-component="code">{{ m.error }}</code>{% else %}<span data-lc-component="muted">—</span>{% endif %}</td>
+            <td><a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('message_detail', message_id=m.id) }}">Details</a><br><a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('campaign_detail', campaign_id=m.campaign_id) }}">Campaign</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p data-lc-component="empty">No {{ current_state|replace('_', ' ')|lower }} messages. {% if current_state == 'possibly_sent' %}When a send outcome is ambiguous or a lease expires, the message appears here and is never automatically retried.{% endif %}</p>
+    {% endif %}
+    {% set page_path = request.url_for('review_index') %}
+    {% set page_query = {'state': current_state} %}
+    {% include "partials/pagination.html" %}
+  </section>
+</div>
+{% endblock %}

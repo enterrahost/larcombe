@@ -21,7 +21,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import and_, create_engine, select, text, update
+from sqlalchemy import and_, create_engine, select, update
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -45,6 +45,7 @@ from larcombe_core.auth.security import (
 )
 from larcombe_core.auth.utils import mask_email
 from larcombe_core.compliance import modules as compliance_modules
+from larcombe_core.compliance.engine import ComplianceEngine
 from larcombe_core.config import Settings
 from larcombe_core.crypto import FieldCipher
 from larcombe_core.db.models import (
@@ -52,6 +53,7 @@ from larcombe_core.db.models import (
     ComplianceEvent,
     CompliancePolicy,
     Contact,
+    DeliveryEvent,
     List,
     ListMembership,
     Membership,
@@ -68,7 +70,23 @@ from larcombe_core.db.models_auth import (
     RecoveryCode,
     TotpSecret,
 )
+from larcombe_core.db.models_g5 import WorkerIpAllowlist, WorkerToken
 from larcombe_core.db.repository import tenant_repository
+from larcombe_core.db.runtime_role import assert_runtime_role
+from larcombe_core.g5 import campaigns as g5_campaigns
+from larcombe_core.g5 import templates as g5_templates
+from larcombe_core.g5.campaigns import G5Error
+from larcombe_core.g5.pacing import PRESETS, get_pacing, save_pacing
+from larcombe_core.g5.tokens import (
+    DEFAULT_SCOPES,
+    SCOPES,
+    hash_worker_token,
+    new_worker_token,
+    normalise_scopes,
+    token_hint,
+    worker_token_secret,
+)
+from larcombe_core.g5.worker_api import build_worker_router
 from larcombe_core.services.identity import find_user_by_email
 
 CSP = (
@@ -1009,31 +1027,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise ValueError("LARCOMBE_DATABASE_URL (or DATABASE_URL) is required for the runtime app")
     cipher = FieldCipher.from_settings(resolved)
     engine = create_engine(resolved.database_url)
-    with engine.connect() as conn:
-        row = conn.execute(
-            text(
-                "SELECT current_user, rolsuper, rolbypassrls FROM pg_roles "
-                "WHERE rolname = current_user"
-            )
-        ).one()
-        current_user, is_super, bypass_rls = row
-        if is_super or bypass_rls:
-            engine.dispose()
-            raise RuntimeError(
-                "runtime database role must not be SUPERUSER or BYPASSRLS; "
-                "use the larcombe_app role"
-            )
-        owner = conn.execute(
-            text(
-                "SELECT tableowner FROM pg_tables WHERE schemaname = 'public' "
-                "AND tablename = 'users'"
-            )
-        ).scalar()
-        if owner == current_user:
-            engine.dispose()
-            raise RuntimeError(
-                "runtime database role must not own Larcombe tables; use the larcombe_app role"
-            )
+    try:
+        assert_runtime_role(engine)
+    except Exception:
+        engine.dispose()
+        raise
     app = FastAPI(
         root_path=cfg.root_path,
         docs_url=None,
@@ -1060,6 +1058,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         StaticFiles(directory=str(cfg.web_dir / "static"), html=False),
         name="static",
     )
+    app.include_router(build_worker_router())
 
     @app.exception_handler(AuthError)
     async def _auth_error_handler(request: Request, exc: AuthError) -> Response:
@@ -3981,5 +3980,1043 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             rows=report_rows,
             notice=None,
         )
+
+    # ----------------------------------------------------------------- G5 portal
+    G5_NOTICES = frozenset(
+        {
+            "created", "updated", "activated", "paused", "resumed", "archived",
+            "approved", "token_created", "token_rotated", "token_revoked",
+            "allowlist_added", "allowlist_removed", "pacing_updated",
+        }
+    )
+
+    def _g5_notice(request: Request) -> str | None:
+        value = request.query_params.get("notice")
+        return value if isinstance(value, str) and value in G5_NOTICES else None
+
+    def _g5_role(db: Session, auth: AuthContext) -> str:
+        membership = db.get(Membership, auth.membership_id)
+        return membership.role if membership is not None else "viewer"
+
+    def _g5_require_manage(db: Session, auth: AuthContext) -> str:
+        role = _g5_role(db, auth)
+        if role not in ("owner", "operator"):
+            raise AuthError(403, "forbidden", message="You do not have permission to do that.")
+        return role
+
+    def _g5_audit(db, request, auth, action, *, target_type, target_id, after, before=None):
+        write_audit(
+            db, tenant_id=auth.tenant_id, actor_type="user", actor_id=str(auth.user_id),
+            action=action, target_type=target_type, target_id=str(target_id),
+            before=before, after=after, ip=_request_ip(request),
+            user_agent=_user_agent(request),
+        )
+
+    def _g5_template_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        template = payload.get("template")
+        if isinstance(template, dict):
+            return template
+        return {"subject": payload.get("subject", ""), "body": payload.get("body", "")}
+
+    def _g5_campaign_or_404(repo, campaign_id: str) -> Campaign:
+        cid = _parse_uuid(campaign_id)
+        campaign = repo.get(Campaign, cid) if cid is not None else None
+        if campaign is None:
+            raise AuthError(404, "not_found", message="Not found.")
+        return campaign
+
+    def _g5_message_or_404(repo, message_id: str) -> Message:
+        mid = _parse_uuid(message_id)
+        message = repo.get(Message, mid) if mid is not None else None
+        if message is None:
+            raise AuthError(404, "not_found", message="Not found.")
+        return message
+
+    def _g5_decrypt(cipher: FieldCipher, row, table: str, column: str) -> str:
+        value = getattr(row, column)
+        if value is None:
+            return ""
+        return cipher.decrypt(
+            value, tenant_id=row.tenant_id, table=table, column=column, row_id=row.id
+        )
+
+    def _g5_contact_info(repo, cipher: FieldCipher | None, contact_id) -> tuple[str, str]:
+        contact = repo.get(Contact, contact_id)
+        if contact is None:
+            return "", ""
+        if cipher is None:
+            return "", ""
+        email = _g5_decrypt(cipher, contact, "contacts", "email_enc")
+        first = _g5_decrypt(cipher, contact, "contacts", "first_name_enc")
+        last = _g5_decrypt(cipher, contact, "contacts", "last_name_enc")
+        return email, " ".join(part for part in (first, last) if part).strip() or email
+
+    def _g5_source_map(policy) -> dict[str, dict[str, Any]]:
+        if policy is None:
+            return {}
+        loaded = compliance_modules.get_loaded_module(
+            policy.module_id, version=policy.module_version
+        )
+        if loaded is None:
+            return {}
+        return {source.id: source.as_dict() for source in loaded.metadata.sources}
+
+    def _g5_decision(repo, message: Message, policy) -> dict[str, Any] | None:
+        event = repo.session.scalar(
+            repo.select(
+                ComplianceEvent,
+                ComplianceEvent.message_id == message.id,
+                ComplianceEvent.event_type.in_(("assess", "content_guard")),
+            )
+            .order_by(ComplianceEvent.id.desc())
+            .limit(1)
+        )
+        if event is None:
+            return None
+        sources = _g5_source_map(policy)
+        return {
+            "reason_code": event.reason_code,
+            "explanation": event.explanation,
+            "decision": event.decision,
+            "sources": [sources[sid] for sid in (event.source_ids or []) if sid in sources],
+        }
+
+    def _g5_campaign_context(repo, campaign) -> dict[str, Any]:
+        list_row = repo.get(List, campaign.list_id)
+        policy = repo.get(CompliancePolicy, campaign.policy_id)
+        return {
+            "id": str(campaign.id), "name": campaign.name, "status": campaign.status,
+            "list_id": str(campaign.list_id), "list_name": list_row.name if list_row else None,
+            "policy_id": str(campaign.policy_id),
+            "policy_name": policy.name if policy else None,
+            "module_id": policy.module_id if policy else None,
+            "module_version": policy.module_version if policy else None,
+            "message_kind": campaign.message_kind,
+        }
+
+    def _g5_detail_context(
+        db, repo, cipher, request, auth, campaign, role, *,
+        batch_result=None, notice=None,
+    ):
+        policy = repo.get(CompliancePolicy, campaign.policy_id)
+        total = repo.count(Message, Message.campaign_id == campaign.id)
+        info = _g3_pagination(
+            request, total, g3.PAGE_SIZE_MEMBERS, f"/campaigns/{campaign.id}"
+        )
+        rows = db.scalars(
+            repo.select(Message, Message.campaign_id == campaign.id)
+            .order_by(Message.created_at, Message.id)
+            .offset(info["offset"]).limit(info["limit"])
+        ).all()
+        messages = []
+        for row in rows:
+            email, display = _g5_contact_info(repo, cipher, row.contact_id)
+            subject = _g5_decrypt(cipher, row, "messages", "subject_enc")
+            messages.append(
+                {
+                    "id": str(row.id), "state": row.state,
+                    "contact_id": str(row.contact_id), "email": email,
+                    "display_name": display, "subject_preview": subject[:80],
+                    "error": row.error,
+                    "decision": _g5_decision(repo, row, policy),
+                }
+            )
+        list_row = repo.get(List, campaign.list_id)
+        policy_mismatch = True
+        if list_row is not None and list_row.policy_id == campaign.policy_id:
+            list_policy = repo.get(CompliancePolicy, list_row.policy_id)
+            if (
+                list_policy is not None
+                and list_policy.disabled_at is None
+                and compliance_modules.get_loaded_module(
+                    list_policy.module_id, version=list_policy.module_version
+                )
+                is not None
+            ):
+                policy_mismatch = False
+        return {
+            "campaign": _g5_campaign_context(repo, campaign),
+            "messages": messages, "batch_result": batch_result,
+            "notice": notice, "can_manage": _g5_can_manage(role), **info,
+            "policy_mismatch": policy_mismatch,
+        }
+
+    def _g5_can_manage(role: str) -> bool:
+        return role in ("owner", "operator")
+
+    def _g5_workers_context(db, repo, request, auth, role, *, new_token=None, notice=None):
+        tokens = []
+        for token in db.scalars(
+            repo.select(WorkerToken).order_by(WorkerToken.created_at, WorkerToken.id)
+        ).all():
+            tokens.append(
+                {
+                    "id": str(token.id), "name": token.name,
+                    "token_hint": token.token_hint, "scopes": list(token.scopes or []),
+                    "created_at": token.created_at.isoformat() if token.created_at else None,
+                    "last_used_at": token.last_used_at.isoformat() if token.last_used_at else None,
+                    "revoked_at": token.revoked_at.isoformat() if token.revoked_at else None,
+                    "rotated_from": str(token.rotated_from) if token.rotated_from else None,
+                }
+            )
+        entries = [
+            {
+                "id": str(entry.id), "cidr": str(entry.cidr), "note": entry.note,
+                "created_at": entry.created_at.isoformat() if entry.created_at else None,
+            }
+            for entry in db.scalars(
+                repo.select(WorkerIpAllowlist).order_by(
+                    WorkerIpAllowlist.created_at, WorkerIpAllowlist.id
+                )
+            ).all()
+        ]
+        return {
+            "tokens": tokens, "scopes_available": list(SCOPES),
+            "default_scopes": list(DEFAULT_SCOPES), "allowlist": entries,
+            "current_ip": getattr(request.state, "client_ip", None),
+            "whoami_hint": "Run the Sender App doctor or POST /api/v1/whoami to see its egress IP.",
+            "new_token": new_token, "notice": notice, "can_manage": _g5_can_manage(role),
+        }
+
+    @app.get("/campaigns", name="campaigns_index")
+    def campaigns_index(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            total = repo.count(Campaign)
+            info = _g3_pagination(request, total, g3.PAGE_SIZE_LISTS, "/campaigns")
+            rows = db.scalars(
+                repo.select(Campaign).order_by(Campaign.created_at, Campaign.id)
+                .offset(info["offset"]).limit(info["limit"])
+            ).all()
+            counts: dict[tuple[Any, str], int] = {}
+            message_states = db.execute(
+                repo.select(Message).with_only_columns(Message.campaign_id, Message.state)
+            ).all()
+            for campaign_id, state in message_states:
+                key = (campaign_id, state)
+                counts[key] = counts.get(key, 0) + 1
+            states = (
+                "draft", "approved", "held", "pending_review", "dispatched", "sent",
+                "possibly_sent", "failed", "replied",
+            )
+            campaigns = []
+            for row in rows:
+                base = _g5_campaign_context(repo, row)
+                base["counts"] = {s: counts.get((row.id, s), 0) for s in states}
+                campaigns.append(base)
+        return _render(
+            request, "campaigns/index.html", auth=auth, page_title="Campaigns",
+            notice=_g5_notice(request), can_manage=_g5_can_manage(role),
+            campaigns=campaigns, **info,
+        )
+
+    @app.get("/campaigns/new", name="campaign_new")
+    def campaign_new(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            lists = g5_campaigns.eligible_lists(repo)
+        return _render(
+            request, "campaigns/form.html", auth=auth, page_title="New campaign",
+            campaign=None, lists=lists,
+            values={"name": "", "list_id": "", "subject": "", "body": ""},
+            errors=[], notice=_g5_notice(request), can_manage=_g5_can_manage(role),
+        )
+
+    @app.post("/campaigns", name="campaign_create")
+    async def campaign_create(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, "/campaigns/new")
+        wants_json = _g3_prefers_json(request)
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            try:
+                campaign = g5_campaigns.create_campaign(
+                    repo, name=payload.get("name"), list_id=payload.get("list_id"),
+                    template=_g5_template_payload(payload), now=clock.now(),
+                    actor_id=str(auth.user_id), loader=compliance_modules,
+                    ip=_request_ip(request), user_agent=_user_agent(request),
+                )
+            except G5Error as exc:
+                raise AuthError(exc.status_code, exc.code, fields=exc.fields) from None
+            data = _g5_campaign_context(repo, campaign)
+        if wants_json:
+            return _g3_ok({"id": data["id"], "campaign": data}, status_code=201)
+        return _redirect(request, f"/campaigns/{data['id']}?notice=created")
+
+    @app.get("/campaigns/{campaign_id}", name="campaign_detail")
+    def campaign_detail(
+        request: Request, campaign_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            campaign = _g5_campaign_or_404(repo, campaign_id)
+            context = _g5_detail_context(
+                db, repo, cipher, request, auth, campaign, role,
+                notice=_g5_notice(request),
+            )
+        return _render(
+            request, "campaigns/detail.html", auth=auth,
+            page_title=context["campaign"]["name"], **context,
+        )
+
+    @app.get("/campaigns/{campaign_id}/edit", name="campaign_edit")
+    def campaign_edit(
+        request: Request, campaign_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            campaign = _g5_campaign_or_404(repo, campaign_id)
+            if campaign.status != "draft":
+                raise AuthError(
+                    409, "invalid_state", message="This campaign can no longer be edited."
+                )
+            data = _g5_campaign_context(repo, campaign)
+            template = dict(campaign.template_json or {})
+            data["subject"] = template.get("subject", "")
+            data["body"] = template.get("body", "")
+            lists = g5_campaigns.eligible_lists(repo)
+        return _render(
+            request, "campaigns/form.html", auth=auth, page_title="Edit campaign",
+            campaign=data, lists=lists,
+            values={"name": data["name"], "list_id": data["list_id"],
+                    "subject": data["subject"], "body": data["body"]},
+            errors=[], notice=_g5_notice(request), can_manage=_g5_can_manage(role),
+        )
+
+    @app.post("/campaigns/{campaign_id}", name="campaign_update")
+    async def campaign_update(
+        request: Request, campaign_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, f"/campaigns/{campaign_id}/edit")
+        wants_json = _g3_prefers_json(request)
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            campaign = _g5_campaign_or_404(repo, campaign_id)
+            try:
+                campaign = g5_campaigns.update_campaign(
+                    repo, campaign, name=payload.get("name"),
+                    list_id=payload.get("list_id"), template=_g5_template_payload(payload),
+                    now=clock.now(), actor_id=str(auth.user_id),
+                    loader=compliance_modules, ip=_request_ip(request),
+                    user_agent=_user_agent(request),
+                )
+            except G5Error as exc:
+                raise AuthError(exc.status_code, exc.code, fields=exc.fields) from None
+            data = _g5_campaign_context(repo, campaign)
+        if wants_json:
+            return _g3_ok({"id": data["id"], "campaign": data})
+        return _redirect(request, f"/campaigns/{data['id']}?notice=updated")
+
+    @app.get("/campaigns/{campaign_id}/preview", name="campaign_preview")
+    def campaign_preview(
+        request: Request, campaign_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        selected = request.query_params.get("contact_id")
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            campaign = _g5_campaign_or_404(repo, campaign_id)
+            list_row = repo.get(List, campaign.list_id)
+            policy = repo.get(CompliancePolicy, campaign.policy_id)
+            tenant = db.get(Tenant, auth.tenant_id)
+            contacts = []
+            member_contacts = []
+            if list_row is not None:
+                member_contacts = db.scalars(
+                    select(Contact).join(
+                        ListMembership,
+                        and_(ListMembership.tenant_id == Contact.tenant_id,
+                             ListMembership.contact_id == Contact.id),
+                    ).where(
+                        ListMembership.tenant_id == repo.tenant_id,
+                        ListMembership.list_id == list_row.id,
+                        Contact.tenant_id == repo.tenant_id,
+                    ).order_by(Contact.created_at, Contact.id)
+                ).all()
+            member_pairs = sorted(
+                (
+                    (_g5_contact_info(repo, cipher, contact.id)[0], contact)
+                    for contact in member_contacts
+                ),
+                key=lambda pair: pair[0],
+            )
+            member_contacts = [contact for _email, contact in member_pairs]
+            contacts = [
+                {"id": str(contact.id), "email": email}
+                for email, contact in member_pairs
+            ]
+            chosen = member_contacts
+            if selected:
+                chosen = [c for c in member_contacts if str(c.id) == selected]
+                if not chosen:
+                    raise AuthError(404, "not_found", message="Not found.")
+                chosen = chosen[:1]
+            else:
+                chosen = member_contacts[:3]
+            previews = []
+            preview_error = None
+            if policy is not None and tenant is not None:
+                try:
+                    for contact in chosen:
+                        rendered = g5_templates.render_message(
+                            campaign.template_json, tenant=tenant, policy=policy,
+                            contact=contact, cipher=cipher,
+                        )
+                        email, _display = _g5_contact_info(repo, cipher, contact.id)
+                        previews.append(
+                            {
+                                "contact_id": str(contact.id), "email": email,
+                                "subject": rendered.subject, "body": rendered.letter_body,
+                                "legal_name": rendered.values.get("legal_name"),
+                                "sender_name": rendered.values.get("sender_name"),
+                                "fallbacks": list(rendered.fallbacks),
+                            }
+                        )
+                except g5_templates.TemplateError as exc:
+                    preview_error = exc.code
+            else:
+                preview_error = "module_unavailable"
+            data = _g5_campaign_context(repo, campaign)
+        return _render(
+            request, "campaigns/preview.html", auth=auth, page_title="Preview",
+            campaign=data, contacts=contacts,
+            selected_contact_id=selected if selected else None,
+            previews=previews, preview_error=preview_error,
+            notice=None, can_manage=_g5_can_manage(role),
+        )
+
+    async def _g5_lifecycle(request, campaign_id, auth, action):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, f"/campaigns/{campaign_id}")
+        wants_json = _g3_prefers_json(request)
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            campaign = _g5_campaign_or_404(repo, campaign_id)
+            code = {"activate": "invalid_state"}.get(action, "invalid_state")
+            if action == "activate":
+                if campaign.status != "draft":
+                    raise AuthError(409, code, message="Only draft campaigns can be activated.")
+                tenant = db.get(Tenant, auth.tenant_id)
+                try:
+                    counts = g5_campaigns.activate_campaign(
+                        repo, cipher, tenant=tenant, campaign=campaign, now=clock.now(),
+                        actor_id=str(auth.user_id), loader=compliance_modules,
+                        ip=_request_ip(request), user_agent=_user_agent(request),
+                    )
+                except G5Error as exc:
+                    raise AuthError(exc.status_code, exc.code) from None
+                body = {"id": str(campaign.id), "state": "active", **counts}
+                notice = "activated"
+            else:
+                expected_from = {
+                    "pause": ("active",), "resume": ("paused",),
+                    "archive": ("active", "paused"),
+                }[action]
+                if campaign.status not in expected_from:
+                    raise AuthError(409, "invalid_state", message="This action is not available.")
+                new_status = {"pause": "paused", "resume": "active", "archive": "archived"}[action]
+                campaign.status = new_status
+                campaign.updated_at = clock.now()
+                audit_action = {
+                    "pause": "paused", "resume": "resumed", "archive": "archived"
+                }[action]
+                _g5_audit(
+                    db, request, auth, f"campaign.{audit_action}",
+                    target_type="campaign", target_id=str(campaign.id),
+                    after={"campaign_id": str(campaign.id), "state": new_status},
+                )
+                repo.session.commit()
+                body = {"id": str(campaign.id), "state": new_status}
+                notice = {"pause": "paused", "resume": "resumed", "archive": "archived"}[action]
+        if wants_json:
+            return _g3_ok(body)
+        return _redirect(request, f"/campaigns/{body['id']}?notice={notice}")
+
+    @app.post("/campaigns/{campaign_id}/activate", name="campaign_activate")
+    async def campaign_activate(
+        request: Request, campaign_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        return await _g5_lifecycle(request, campaign_id, auth, "activate")
+
+    @app.post("/campaigns/{campaign_id}/pause", name="campaign_pause")
+    async def campaign_pause(
+        request: Request, campaign_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        return await _g5_lifecycle(request, campaign_id, auth, "pause")
+
+    @app.post("/campaigns/{campaign_id}/resume", name="campaign_resume")
+    async def campaign_resume(
+        request: Request, campaign_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        return await _g5_lifecycle(request, campaign_id, auth, "resume")
+
+    @app.post("/campaigns/{campaign_id}/archive", name="campaign_archive")
+    async def campaign_archive(
+        request: Request, campaign_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        return await _g5_lifecycle(request, campaign_id, auth, "archive")
+
+    @app.post("/campaigns/{campaign_id}/approve", name="campaign_approve")
+    async def campaign_approve(
+        request: Request, campaign_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, f"/campaigns/{campaign_id}")
+        wants_json = _g3_prefers_json(request)
+        content_type = request.headers.get("content-type", "")
+        if content_type.startswith(("application/x-www-form-urlencoded", "multipart/form-data")):
+            form = await request.form()
+            raw_ids = [v for v in form.getlist("message_ids") if isinstance(v, str)]
+        else:
+            raw_value = payload.get("message_ids")
+            raw_ids = (
+                [v for v in raw_value if isinstance(v, str)]
+                if isinstance(raw_value, list) else []
+            )
+        if not raw_ids or len(raw_ids) > 100:
+            raise AuthError(422, "validation_failed", fields=["message_ids"])
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_require_manage(db, auth)
+            campaign = _g5_campaign_or_404(repo, campaign_id)
+            engine_obj = ComplianceEngine(repo, cipher)
+            items = []
+            approved = refused = held = 0
+            for raw_id in raw_ids:
+                mid = _parse_uuid(raw_id)
+                message = repo.get(Message, mid) if mid is not None else None
+                if message is None or message.campaign_id != campaign.id:
+                    continue
+                try:
+                    result = g5_campaigns.approve_message(
+                        repo, engine_obj, cipher, message_id=message.id,
+                        actor_id=str(auth.user_id), now=clock.now(),
+                        ip=_request_ip(request), user_agent=_user_agent(request),
+                    )
+                except G5Error as exc:
+                    result = g5_campaigns.ApprovalResult(
+                        str(message.id), False, "refused", message.state, exc.code,
+                        campaign_id=str(campaign.id),
+                    )
+                if result.approved:
+                    outcome = "approved"
+                    approved += 1
+                elif result.state == "held" or result.outcome == "held":
+                    outcome = "held"
+                    held += 1
+                else:
+                    outcome = "refused"
+                    refused += 1
+                items.append(
+                    {"message_id": str(message.id), "outcome": outcome,
+                     "reason_code": result.reason_code}
+                )
+            batch_result = {
+                "approved": approved, "refused": refused, "held": held, "items": items,
+            }
+            db.expire_all()
+            campaign = _g5_campaign_or_404(repo, campaign_id)
+            context = _g5_detail_context(
+                db, repo, cipher, request, auth, campaign, role, batch_result=batch_result
+            )
+        if wants_json:
+            return _g3_ok(batch_result)
+        return _render(
+            request, "campaigns/detail.html", auth=auth,
+            page_title=context["campaign"]["name"], **context,
+        )
+
+    @app.post("/messages/{message_id}/approve", name="message_approve")
+    async def message_approve(
+        request: Request, message_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, f"/messages/{message_id}")
+        wants_json = _g3_prefers_json(request)
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            message = _g5_message_or_404(repo, message_id)
+            campaign_id = str(message.campaign_id)
+            engine_obj = ComplianceEngine(repo, cipher)
+            try:
+                result = g5_campaigns.approve_message(
+                    repo, engine_obj, cipher, message_id=message.id,
+                    actor_id=str(auth.user_id), now=clock.now(),
+                    ip=_request_ip(request), user_agent=_user_agent(request),
+                )
+            except G5Error as exc:
+                raise AuthError(exc.status_code, exc.code) from None
+            campaign = repo.get(Campaign, message.campaign_id)
+            campaign_id = str(campaign.id) if campaign else campaign_id
+        if result.approved:
+            if wants_json:
+                return _g3_ok({"id": result.message_id, "state": "approved",
+                               "outcome": result.outcome})
+            return _redirect(request, f"/campaigns/{campaign_id}?notice=approved")
+        code = result.reason_code or "invalid_state"
+        if wants_json:
+            return JSONResponse(
+                {"error": code, "approved": False, "outcome": result.outcome,
+                 "state": result.state},
+                status_code=409, headers={"Cache-Control": "no-store"},
+            )
+        raise AuthError(409, code, message=result.explanation or "Approval was refused.")
+
+    @app.get("/messages/{message_id}", name="message_detail")
+    def message_detail(
+        request: Request, message_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            message = _g5_message_or_404(repo, message_id)
+            campaign = repo.get(Campaign, message.campaign_id)
+            policy = repo.get(CompliancePolicy, message.policy_id)
+            email, display = _g5_contact_info(repo, cipher, message.contact_id)
+            subject = _g5_decrypt(cipher, message, "messages", "subject_enc")
+            body = _g5_decrypt(cipher, message, "messages", "body_enc")
+            sources = _g5_source_map(policy)
+            decisions = [
+                {
+                    "event_type": ev.event_type, "decision": ev.decision,
+                    "reason_code": ev.reason_code, "explanation": ev.explanation,
+                    "module_id": ev.module_id, "module_version": ev.module_version,
+                    "created_at": ev.created_at.isoformat() if ev.created_at else None,
+                    "sources": [sources[s] for s in (ev.source_ids or []) if s in sources],
+                }
+                for ev in db.scalars(
+                    repo.select(ComplianceEvent, ComplianceEvent.message_id == message.id)
+                    .order_by(ComplianceEvent.id.asc()).limit(50)
+                ).all()
+            ]
+            delivery_events = [
+                {
+                    "status": ev.status, "definitive": ev.definitive,
+                    "provider_message_id": ev.provider_message_id,
+                    "error": (
+                        (ev.raw_json or {}).get("error")
+                        if isinstance(ev.raw_json, dict) else None
+                    ),
+                    "reported_at": ev.reported_at.isoformat() if ev.reported_at else None,
+                }
+                for ev in db.scalars(
+                    repo.select(DeliveryEvent, DeliveryEvent.message_id == message.id)
+                    .order_by(DeliveryEvent.created_at.asc(), DeliveryEvent.id.asc()).limit(50)
+                ).all()
+            ]
+            data = {
+                "id": str(message.id), "state": message.state,
+                "campaign_id": str(message.campaign_id),
+                "campaign_name": campaign.name if campaign else None,
+                "email": email, "display_name": display,
+                "subject": subject, "body": body, "message_kind": message.message_kind,
+                "policy_name": policy.name if policy else None,
+                "module_id": policy.module_id if policy else None,
+                "module_version": policy.module_version if policy else None,
+                "attempt_count": message.attempt_count,
+                "created_at": message.created_at.isoformat() if message.created_at else None,
+                "approved_at": message.approved_at.isoformat() if message.approved_at else None,
+                "dispatched_at": (
+                    message.dispatched_at.isoformat() if message.dispatched_at else None
+                ),
+                "sent_at": message.sent_at.isoformat() if message.sent_at else None,
+                "lease_expires_at": (
+                    message.lease_expires_at.isoformat() if message.lease_expires_at else None
+                ),
+                "next_available_at": (
+                    message.next_available_at.isoformat() if message.next_available_at else None
+                ),
+                "error": message.error,
+                "provider_message_id": message.provider_message_id,
+            }
+        return _render(
+            request, "messages/detail.html", auth=auth, page_title="Message",
+            message=data, decisions=decisions, delivery_events=delivery_events,
+            audit_url=None, notice=None, can_manage=_g5_can_manage(role),
+        )
+
+    @app.get("/review", name="review_index")
+    def review_index(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        state_filter = request.query_params.get("state") or "possibly_sent"
+        if state_filter not in ("possibly_sent", "held", "pending_review", "failed"):
+            state_filter = "possibly_sent"
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            total = repo.count(Message, Message.state == state_filter)
+            info = _g3_pagination(
+                request, total, g3.PAGE_SIZE_MEMBERS, "/review", state=state_filter
+            )
+            rows = db.scalars(
+                repo.select(Message, Message.state == state_filter)
+                .order_by(Message.updated_at.desc(), Message.id.desc())
+                .offset(info["offset"]).limit(info["limit"])
+            ).all()
+            messages = []
+            for row in rows:
+                campaign = repo.get(Campaign, row.campaign_id)
+                email, display = _g5_contact_info(repo, cipher, row.contact_id)
+                last = db.scalar(
+                    repo.select(DeliveryEvent, DeliveryEvent.message_id == row.id)
+                    .order_by(DeliveryEvent.id.desc()).limit(1)
+                )
+                messages.append(
+                    {
+                        "id": str(row.id), "state": row.state,
+                        "campaign_id": str(row.campaign_id),
+                        "campaign_name": campaign.name if campaign else None,
+                        "email": email, "display_name": display,
+                        "attempt_count": row.attempt_count,
+                        "dispatched_at": (
+                            row.dispatched_at.isoformat() if row.dispatched_at else None
+                        ),
+                        "lease_expires_at": (
+                            row.lease_expires_at.isoformat() if row.lease_expires_at else None
+                        ),
+                        "last_delivery_status": last.status if last else None,
+                        "definitive": last.definitive if last else None,
+                        "provider_message_id": last.provider_message_id if last else None,
+                        "error": row.error,
+                    }
+                )
+        return _render(
+            request, "review/index.html", auth=auth, page_title="Review",
+            messages=messages, state=state_filter, notice=None,
+            can_manage=_g5_can_manage(role), **info,
+        )
+
+    @app.get("/settings/workers", name="settings_workers")
+    def settings_workers(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            context = _g5_workers_context(
+                db, repo, request, auth, role, notice=_g5_notice(request)
+            )
+        return _render(
+            request, "settings/workers.html", auth=auth,
+            page_title="Worker tokens", **context,
+        )
+
+    @app.post("/settings/workers/tokens", name="worker_token_create")
+    async def worker_token_create(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, "/settings/workers")
+        wants_json = _g3_prefers_json(request)
+        content_type = request.headers.get("content-type", "")
+        if content_type.startswith(("application/x-www-form-urlencoded", "multipart/form-data")):
+            form = await request.form()
+            raw_scopes = [v for v in form.getlist("scopes") if isinstance(v, str)]
+            if not raw_scopes:
+                raw_scopes = list(DEFAULT_SCOPES)
+        else:
+            raw_scopes = payload.get("scopes", list(DEFAULT_SCOPES))
+        name = payload.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200:
+            raise AuthError(422, "validation_failed", fields=["name"])
+        try:
+            scopes = normalise_scopes(raw_scopes)
+        except ValueError:
+            raise AuthError(422, "validation_failed", fields=["scopes"]) from None
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_require_manage(db, auth)
+            raw_token = new_worker_token()
+            secret = worker_token_secret(request.app.state.settings, request.app.state.cfg)
+            token_hash = hash_worker_token(secret, raw_token)
+            now = clock.now()
+            token = repo.add(
+                WorkerToken(
+                    tenant_id=repo.tenant_id, name=name.strip(), token_hash=token_hash,
+                    token_hint=token_hint(token_hash), scopes=scopes,
+                    created_by=auth.user_id, created_at=now,
+                )
+            )
+            _g5_audit(
+                db, request, auth, "worker_token.created",
+                target_type="worker_token", target_id=str(token.id),
+                after={"worker_token_id": str(token.id), "token_hint": token.token_hint,
+                       "scopes": scopes, "state": "active"},
+            )
+            repo.session.commit()
+            if wants_json:
+                return _g3_ok(
+                    {"id": str(token.id), "token": raw_token,
+                     "token_hint": token.token_hint, "scopes": scopes},
+                    status_code=201,
+                )
+            context = _g5_workers_context(
+                db, repo, request, auth, role, new_token=raw_token,
+                notice="token_created",
+            )
+        return _render(
+            request, "settings/workers.html", auth=auth,
+            page_title="Worker tokens", **context,
+        )
+
+    @app.post("/settings/workers/tokens/{token_id}/rotate", name="worker_token_rotate")
+    async def worker_token_rotate(
+        request: Request, token_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, "/settings/workers")
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_require_manage(db, auth)
+            tid = _parse_uuid(token_id)
+            old = repo.get(WorkerToken, tid) if tid is not None else None
+            if old is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            if old.revoked_at is not None:
+                raise AuthError(409, "invalid_state", message="Token is already revoked.")
+            now = clock.now()
+            raw_token = new_worker_token()
+            secret = worker_token_secret(request.app.state.settings, request.app.state.cfg)
+            token_hash = hash_worker_token(secret, raw_token)
+            new_row = repo.add(
+                WorkerToken(
+                    tenant_id=repo.tenant_id, name=old.name, token_hash=token_hash,
+                    token_hint=token_hint(token_hash), scopes=list(old.scopes or []),
+                    created_by=auth.user_id, created_at=now, rotated_from=old.id,
+                )
+            )
+            old.revoked_at = now
+            old.revoked_reason = "rotated"
+            db.flush()
+            _g5_audit(
+                db, request, auth, "worker_token.rotated",
+                target_type="worker_token", target_id=str(new_row.id),
+                after={"worker_token_id": str(new_row.id), "rotated_from": str(old.id),
+                       "token_hint": new_row.token_hint,
+                       "scopes": list(new_row.scopes or []), "state": "active"},
+            )
+            repo.session.commit()
+            if _g3_prefers_json(request):
+                return _g3_ok(
+                    {"id": str(new_row.id), "token": raw_token,
+                     "token_hint": new_row.token_hint,
+                     "scopes": list(new_row.scopes or [])},
+                    status_code=201,
+                )
+            context = _g5_workers_context(
+                db, repo, request, auth, role, new_token=raw_token,
+                notice="token_rotated",
+            )
+        return _render(
+            request, "settings/workers.html", auth=auth,
+            page_title="Worker tokens", **context,
+        )
+
+    @app.post("/settings/workers/tokens/{token_id}/revoke", name="worker_token_revoke")
+    async def worker_token_revoke(
+        request: Request, token_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, "/settings/workers")
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            tid = _parse_uuid(token_id)
+            token = repo.get(WorkerToken, tid) if tid is not None else None
+            if token is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            if token.revoked_at is None:
+                token.revoked_at = clock.now()
+                token.revoked_reason = "revoked"
+                _g5_audit(
+                    db, request, auth, "worker_token.revoked",
+                    target_type="worker_token", target_id=str(token.id),
+                    after={"worker_token_id": str(token.id), "state": "revoked",
+                           "token_hint": token.token_hint},
+                )
+                repo.session.commit()
+        if _g3_prefers_json(request):
+            return _g3_ok({"id": str(tid), "revoked": True})
+        return _redirect(request, "/settings/workers?notice=token_revoked")
+
+    @app.post("/settings/workers/allowlist", name="worker_allowlist_add")
+    async def worker_allowlist_add(request: Request, auth: AuthContext = Depends(require_auth)):
+        import ipaddress
+
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, "/settings/workers")
+        cidr_raw = payload.get("cidr")
+        if not isinstance(cidr_raw, str) or not cidr_raw.strip():
+            raise AuthError(422, "validation_failed", fields=["cidr"])
+        try:
+            network = ipaddress.ip_network(cidr_raw.strip(), strict=False)
+        except ValueError:
+            raise AuthError(422, "validation_failed", fields=["cidr"]) from None
+        note_raw = payload.get("note")
+        note = note_raw.strip() if isinstance(note_raw, str) and note_raw.strip() else None
+        if note is not None and (
+            len(note) > 200
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in note)
+        ):
+            raise AuthError(422, "validation_failed", fields=["note"])
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            if repo.count(WorkerIpAllowlist) >= 50:
+                raise AuthError(409, "allowlist_limit", message="At most 50 entries are allowed.")
+            existing = db.scalar(
+                repo.select(WorkerIpAllowlist, WorkerIpAllowlist.cidr == str(network))
+            )
+            if existing is not None:
+                raise AuthError(409, "allowlist_exists", message="That network is already listed.")
+            entry = repo.add(
+                WorkerIpAllowlist(
+                    tenant_id=repo.tenant_id, cidr=str(network), note=note,
+                    created_by=auth.user_id,
+                )
+            )
+            entry_id = str(entry.id)
+            entry_cidr = str(network)
+            _g5_audit(
+                db, request, auth, "worker_allowlist.added",
+                target_type="worker_allowlist", target_id=entry_id,
+                after={"id": entry_id, "cidr": entry_cidr},
+            )
+            repo.session.commit()
+        if _g3_prefers_json(request):
+            return _g3_ok({"id": entry_id, "cidr": entry_cidr, "note": note},
+                          status_code=201)
+        return _redirect(request, "/settings/workers?notice=allowlist_added")
+
+    @app.post(
+        "/settings/workers/allowlist/{entry_id}/remove", name="worker_allowlist_remove"
+    )
+    async def worker_allowlist_remove(
+        request: Request, entry_id: str, auth: AuthContext = Depends(require_auth)
+    ):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, "/settings/workers")
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            eid = _parse_uuid(entry_id)
+            entry = repo.get(WorkerIpAllowlist, eid) if eid is not None else None
+            if entry is None:
+                raise AuthError(404, "not_found", message="Not found.")
+            cidr_value = str(entry.cidr)
+            repo.delete(WorkerIpAllowlist, entry.id)
+            _g5_audit(
+                db, request, auth, "worker_allowlist.removed",
+                target_type="worker_allowlist", target_id=str(eid),
+                after={"id": str(eid), "cidr": cidr_value},
+            )
+            repo.session.commit()
+        if _g3_prefers_json(request):
+            return _g3_ok({"id": str(eid), "removed": True})
+        return _redirect(request, "/settings/workers?notice=allowlist_removed")
+
+    @app.get("/settings/guardrails", name="settings_guardrails")
+    def settings_guardrails(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            role = _g5_role(db, auth)
+            pacing = get_pacing(repo, request.app.state.settings)
+        return _render(
+            request, "settings/guardrails.html", auth=auth,
+            page_title="Guardrails",
+            pacing={"per_hour": pacing.per_hour, "daily_cap": pacing.daily_cap,
+                    "timezone": pacing.timezone},
+            presets=list(PRESETS),
+            current_ip=getattr(request.state, "client_ip", None),
+            whoami_hint="Run the Sender App doctor or POST /api/v1/whoami to see its egress IP.",
+            notice=_g5_notice(request), can_manage=_g5_can_manage(role),
+        )
+
+    @app.post("/settings/guardrails", name="guardrails_update")
+    async def guardrails_update(request: Request, auth: AuthContext = Depends(require_auth)):
+        engine_db = request.app.state.engine
+        cipher: FieldCipher = request.app.state.cipher
+        payload = await require_csrf(request, auth=auth)
+        _g3_step_up(request, auth, payload, "/settings/guardrails")
+        try:
+            per_hour = int(str(payload.get("per_hour", "")))
+            daily_cap = int(str(payload.get("daily_cap", "")))
+        except ValueError:
+            raise AuthError(422, "validation_failed",
+                            fields=["per_hour", "daily_cap"]) from None
+        timezone_name = payload.get("timezone")
+        if not isinstance(timezone_name, str):
+            raise AuthError(422, "validation_failed", fields=["timezone"])
+        with Session(engine_db) as db:
+            repo = tenant_repository(db, auth.tenant_id, cipher=cipher)
+            _g5_require_manage(db, auth)
+            old = get_pacing(repo, request.app.state.settings)
+            try:
+                new = save_pacing(
+                    repo, per_hour=per_hour, daily_cap=daily_cap,
+                    timezone=timezone_name.strip(), updated_by=auth.user_id,
+                )
+            except ValueError as exc:
+                code_field = str(exc)
+                fields = (
+                    ["per_hour"] if "per_hour" in code_field else
+                    ["daily_cap"] if "daily_cap" in code_field else ["timezone"]
+                )
+                raise AuthError(422, "validation_failed", fields=fields) from None
+            _g5_audit(
+                db, request, auth, "pacing.updated",
+                target_type="pacing", target_id=str(auth.tenant_id),
+                before={"per_hour": old.per_hour, "daily_cap": old.daily_cap,
+                        "timezone": old.timezone},
+                after={"per_hour": new.per_hour, "daily_cap": new.daily_cap,
+                       "timezone": new.timezone},
+            )
+            repo.session.commit()
+        if _g3_prefers_json(request):
+            return _g3_ok({"per_hour": new.per_hour, "daily_cap": new.daily_cap,
+                           "timezone": new.timezone})
+        return _redirect(request, "/settings/guardrails?notice=pacing_updated")
 
     return app

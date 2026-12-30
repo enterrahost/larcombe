@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% set status_variants = {'active': 'success', 'paused': 'warning', 'archived': 'info'} %}
+{% set state_variants = {'draft': 'info', 'approved': 'success', 'held': 'warning', 'pending_review': 'warning', 'dispatched': 'info', 'sent': 'success', 'possibly_sent': 'danger', 'failed': 'danger', 'replied': 'success'} %}
+{% set eligible_states = ['draft', 'held', 'pending_review'] %}
+{% block title %}{{ campaign.name }} · Campaigns · Larcombe{% endblock %}
+{% block page_id %}campaign-detail{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow"><a href="{{ request.url_for('campaigns_index') }}">Campaigns</a></p>
+    <div data-lc-component="section-header">
+      <h1 data-lc-component="heading" data-lc-level="1">{{ campaign.name }}</h1>
+      <div data-lc-component="actions">
+        <span data-lc-component="badge" data-lc-variant="{{ status_variants.get(campaign.status, 'info') }}">{{ campaign.status|capitalize }}</span>
+        <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ request.url_for('campaign_preview', campaign_id=campaign.id) }}">Preview</a>
+        {% if campaign.status == 'draft' and can_manage|default(false) %}
+        <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ request.url_for('campaign_edit', campaign_id=campaign.id) }}">Edit</a>
+        {% endif %}
+        {% if can_manage|default(false) %}
+        {% if campaign.status == 'draft' %}
+        <form method="post" action="{{ request.url_for('campaign_activate', campaign_id=campaign.id) }}" data-lc-component="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+          <input type="hidden" name="next" value="{{ request.url.path }}">
+          <button type="submit" data-lc-component="button" data-lc-variant="primary" data-lc-size="small">Activate campaign</button>
+        </form>
+        {% endif %}
+        {% if campaign.status == 'active' %}
+        <form method="post" action="{{ request.url_for('campaign_pause', campaign_id=campaign.id) }}" data-lc-component="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+          <input type="hidden" name="next" value="{{ request.url.path }}">
+          <button type="submit" data-lc-component="button" data-lc-variant="secondary" data-lc-size="small">Pause</button>
+        </form>
+        {% endif %}
+        {% if campaign.status == 'paused' %}
+        <form method="post" action="{{ request.url_for('campaign_resume', campaign_id=campaign.id) }}" data-lc-component="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+          <input type="hidden" name="next" value="{{ request.url.path }}">
+          <button type="submit" data-lc-component="button" data-lc-variant="primary" data-lc-size="small">Resume</button>
+        </form>
+        {% endif %}
+        {% if campaign.status in ['active', 'paused'] %}
+        <form method="post" action="{{ request.url_for('campaign_archive', campaign_id=campaign.id) }}" data-lc-component="inline-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+          <input type="hidden" name="next" value="{{ request.url.path }}">
+          <button type="submit" data-lc-component="button" data-lc-variant="quiet" data-lc-size="small">Archive</button>
+        </form>
+        {% endif %}
+        {% endif %}
+      </div>
+    </div>
+    <p data-lc-component="muted">Activation creates draft messages for the list's current members. A message is only sent after an operator approves it; nothing is approved automatically and ambiguous sends are never retried.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% if not can_manage|default(false) %}
+  <p data-lc-component="alert" data-lc-variant="info">You have read-only access. Approving messages and changing the campaign require an owner or operator.</p>
+  {% endif %}
+  {% if policy_mismatch is defined and policy_mismatch %}
+  <p data-lc-component="alert" data-lc-variant="warning">The list's current policy differs from this campaign's policy. Approval and dispatch re-check the campaign's pinned policy; a mismatch is held, never silently sent under the new policy.</p>
+  {% endif %}
+
+  {% if batch_result is defined and batch_result %}
+  <div data-lc-component="alert" data-lc-variant="info" role="status" data-lc-batch-result>
+    <p><strong>Batch approval result:</strong> {{ batch_result.approved|default(0) }} approved, {{ batch_result.refused|default(0) }} refused, {{ batch_result.held|default(0) }} held.</p>
+    {% if batch_result['items'] is defined and batch_result['items'] %}
+    <ul data-lc-component="merge-help">
+      {% for item in batch_result['items'] %}
+      <li><code data-lc-component="code">{{ item.message_id|string }}</code> — {{ item.outcome|default('unknown') }}{% if item.reason_code %} ({{ item.reason_code }}){% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <h2>Campaign summary</h2>
+    <dl data-lc-component="details">
+      <div><dt>List</dt><dd>{{ campaign.list_name|default('—') }}</dd></div>
+      <div><dt>Policy</dt><dd>{{ campaign.policy_name|default('—') }}</dd></div>
+      <div><dt>Module</dt><dd>{{ campaign.module_id|default('—') }}{% if campaign.module_version %} <span data-lc-component="muted">v{{ campaign.module_version }}</span>{% endif %}</dd></div>
+      <div><dt>Message kind</dt><dd><span data-lc-component="badge">{{ campaign.message_kind|default('—') }}</span></dd></div>
+      <div><dt>Messages</dt><dd>{{ total|default(0) }}</dd></div>
+    </dl>
+    {% if campaign.status == 'draft' %}
+    <p data-lc-component="alert" data-lc-variant="info">This campaign is a draft. Activating it creates one draft message per current list member; it does not approve any message. Approval is a separate action.</p>
+    {% endif %}
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Messages</h2>
+      <span data-lc-component="count">{{ total|default(messages|default([])|length) }} in total</span>
+    </div>
+
+    {% if messages|default([]) %}
+    {% if can_manage|default(false) and campaign.status == 'active' %}
+    <form id="batch-approve-form" method="post" action="{{ request.url_for('campaign_approve', campaign_id=campaign.id) }}" data-lc-form="campaign-approve">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div data-lc-component="form-actions">
+        <button type="submit" data-lc-component="button" data-lc-variant="primary" data-lc-size="small">Approve selected</button>
+        <span data-lc-component="hint">Select up to 100 messages per batch. Approval runs per message; refusals and holds are reported individually.</span>
+      </div>
+    </form>
+    {% elif campaign.status != 'active' and can_manage|default(false) %}
+    <p data-lc-component="hint">Activate the campaign before approving messages.</p>
+    {% endif %}
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table" data-lc-messages>
+        <thead>
+          <tr>
+            {% if can_manage|default(false) and campaign.status == 'active' %}<th>Select</th>{% endif %}
+            <th>Recipient</th><th>Subject</th><th>State</th><th>Decision</th><th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in messages %}
+          <tr data-lc-message-row data-lc-message-state="{{ m.state }}">
+            {% if can_manage|default(false) and campaign.status == 'active' %}
+            <td><input type="checkbox" name="message_ids" value="{{ m.id }}" form="batch-approve-form" aria-label="Select message for {{ m.email }}"{% if m.state not in eligible_states %} disabled{% endif %}></td>
+            {% endif %}
+            <td>
+              <a href="{{ request.url_for('message_detail', message_id=m.id) }}">{{ m.display_name|default(m.email) }}</a>
+              <br><span data-lc-component="muted">{{ m.email }}</span>
+            </td>
+            <td>{{ m.subject_preview|default('—')|truncate(80, true, '…') }}</td>
+            <td><span data-lc-component="badge" data-lc-variant="{{ state_variants.get(m.state, 'info') }}">{{ m.state|replace('_', ' ')|capitalize }}</span></td>
+            <td>
+              {% if m.error %}<p data-lc-component="hint">Hold: <code data-lc-component="code">{{ m.error }}</code></p>{% endif %}
+              {% if m.decision %}
+              <p data-lc-component="reason"><code data-lc-component="code">{{ m.decision.reason_code|default('') }}</code></p>
+              {% if m.decision.explanation %}<p data-lc-component="explanation">{{ m.decision.explanation }}</p>{% endif %}
+              {% if m.decision.sources is defined and m.decision.sources %}
+              <ul data-lc-component="citations" aria-label="Cited sources">
+                {% for s in m.decision.sources %}
+                <li><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.title }}</a>{% if s.official %} <span data-lc-component="badge" data-lc-variant="success">Official</span>{% endif %}<span data-lc-component="citation-url">{{ s.url }}</span></li>
+                {% endfor %}
+              </ul>
+              {% endif %}
+              {% elif not m.error %}<span data-lc-component="muted">—</span>{% endif %}
+            </td>
+            <td>
+              {% if can_manage|default(false) and campaign.status == 'active' and m.state in eligible_states %}
+              <form method="post" action="{{ request.url_for('message_approve', message_id=m.id) }}" data-lc-component="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+                <input type="hidden" name="next" value="{{ request.path }}">
+                <button type="submit" data-lc-component="button" data-lc-variant="secondary" data-lc-size="small">Approve</button>
+              </form>
+              {% else %}
+              <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" href="{{ request.url_for('message_detail', message_id=m.id) }}">Details</a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p data-lc-component="empty">{% if campaign.status == 'draft' %}No messages have been created yet. Activate the campaign to create one draft message for each current list member.{% else %}This campaign has no messages. Contacts added to the list after activation are not added to this campaign; create a new campaign for them.{% endif %}</p>
+    {% endif %}
+
+    {% set page_path = request.url_for('campaign_detail', campaign_id=campaign.id) %}
+    {% set page_query = {} %}
+    {% include "partials/pagination.html" %}
+  </section>
+</div>
+{% endblock %}

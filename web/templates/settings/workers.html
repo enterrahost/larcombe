@@ -1,0 +1,169 @@
+{% extends "base.html" %}
+{% block title %}Worker tokens · Settings · Larcombe{% endblock %}
+{% block page_id %}settings-workers{% endblock %}
+{% block content %}
+<div data-lc-component="page">
+  <header data-lc-component="page-header">
+    <p data-lc-component="eyebrow">Settings</p>
+    <h1 data-lc-component="heading" data-lc-level="1">Worker tokens and IP allowlist</h1>
+    <p data-lc-component="muted">Worker tokens let a Sender App fetch approved messages and report delivery. Tokens are shown once when created or rotated and are stored only as hashes.</p>
+  </header>
+
+  {% include "partials/notice.html" %}
+  {% include "settings/_tabs.html" %}
+  {% if not can_manage|default(false) %}
+  <p data-lc-component="alert" data-lc-variant="info">You have read-only access. Creating, rotating or revoking tokens and editing the allowlist require an owner or operator.</p>
+  {% endif %}
+
+  {% if new_token is defined and new_token %}
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-new-token-panel>
+    <h2>New worker token</h2>
+    <p data-lc-component="alert" data-lc-variant="warning">Copy this token now. It is shown once, is not stored in readable form and cannot be retrieved again. Store it in the Sender App's secret environment; never commit it or paste it into a ticket.</p>
+    <p><code data-lc-component="code" data-lc-new-token>{{ new_token }}</code></p>
+    <p data-lc-component="hint">This page is served with no-store. Leaving or reloading this page will not show the token again.</p>
+  </section>
+  {% endif %}
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Worker tokens</h2>
+      <span data-lc-component="count">{{ tokens|default([])|length }} in total</span>
+    </div>
+    {% if tokens|default([]) %}
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table" data-lc-worker-tokens>
+        <thead><tr><th>Name</th><th>Hint</th><th>Scopes</th><th>Created</th><th>Last used</th><th>Status</th>{% if can_manage|default(false) %}<th><span data-lc-component="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+        <tbody>
+          {% for t in tokens %}
+          <tr data-lc-worker-token data-lc-token-id="{{ t.id }}">
+            <td>{{ t.name }}</td>
+            <td><code data-lc-component="code">{{ t.token_hint }}</code></td>
+            <td>{% for s in t.scopes|default([]) %}<span data-lc-component="badge">{{ s }}</span> {% endfor %}</td>
+            <td>{{ t.created_at|default('—') }}</td>
+            <td>{{ t.last_used_at|default('—') }}</td>
+            <td>{% if t.revoked_at %}<span data-lc-component="badge">Revoked</span>{% else %}<span data-lc-component="badge" data-lc-variant="success">Active</span>{% endif %}</td>
+            {% if can_manage|default(false) %}
+            <td>
+              {% if not t.revoked_at %}
+              <details data-lc-component="confirm">
+                <summary>Rotate…</summary>
+                <p data-lc-component="hint">Rotating revokes this token immediately and shows the replacement once.</p>
+                <form method="post" action="{{ request.url_for('worker_token_rotate', token_id=t.id) }}" data-lc-component="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+                  <input type="hidden" name="next" value="{{ request.url.path }}">
+                  <button type="submit" data-lc-component="button" data-lc-variant="secondary" data-lc-size="small">Rotate token</button>
+                </form>
+              </details>
+              <details data-lc-component="confirm">
+                <summary>Revoke…</summary>
+                <p data-lc-component="hint">Revoking is one-way. Requests using this token will be rejected.</p>
+                <form method="post" action="{{ request.url_for('worker_token_revoke', token_id=t.id) }}" data-lc-component="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+                  <input type="hidden" name="next" value="{{ request.url.path }}">
+                  <button type="submit" data-lc-component="button" data-lc-variant="danger" data-lc-size="small">Revoke token</button>
+                </form>
+              </details>
+              {% else %}<span data-lc-component="muted">—</span>{% endif %}
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p data-lc-component="empty">No worker tokens yet. Create one to let a Sender App fetch approved messages.</p>
+    {% endif %}
+
+    {% if can_manage|default(false) %}
+    <h3>Create a token</h3>
+    <form method="post" action="{{ request.url_for('worker_token_create') }}" data-lc-form="worker-token-create" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div data-lc-component="form-grid">
+        <div data-lc-component="field">
+          <label for="worker-token-name">Token name</label>
+          <input id="worker-token-name" name="name" type="text" maxlength="100" placeholder="Sender App on mail server" required>
+        </div>
+      </div>
+      <fieldset data-lc-component="fieldset">
+        <legend>Scopes</legend>
+        {% set defaults = default_scopes|default(['outbox:read', 'delivery:write']) %}
+        {% for scope in scopes_available|default(['outbox:read', 'delivery:write', 'replies:write']) %}
+        <label data-lc-component="check-label" for="scope-{{ loop.index }}"><input id="scope-{{ loop.index }}" type="checkbox" name="scopes" value="{{ scope }}"{% if scope in defaults %} checked{% endif %}> <code data-lc-component="code">{{ scope }}</code></label>
+        {% endfor %}
+        <p data-lc-component="hint">Default: outbox:read and delivery:write. Select replies:write for reply intake in a later gate.</p>
+      </fieldset>
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Create token</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <section data-lc-component="card" data-lc-variant="plain">
+    <div data-lc-component="section-header">
+      <h2>Worker IP allowlist</h2>
+      <span data-lc-component="count">{{ allowlist|default([])|length }} of 50 entries</span>
+    </div>
+    <p data-lc-component="hint">Every worker request must come from an IP or CIDR in this list. Up to 50 entries per workspace.</p>
+    {% if not allowlist|default([]) %}
+    <p data-lc-component="alert" data-lc-variant="warning">The allowlist is empty. Every worker request is blocked until at least one IP or CIDR is added.</p>
+    {% endif %}
+
+    <dl data-lc-component="details">
+      <div><dt>Current portal client IP</dt><dd><code data-lc-component="code" data-lc-current-ip>{{ current_ip|default('unknown') }}</code></dd></div>
+      <div><dt>Sender App egress IP</dt><dd>{{ whoami_hint|default('Ask the Sender App to run its whoami diagnostic (GET /api/v1/whoami) and add the egress IP or CIDR it reports.') }}</dd></div>
+    </dl>
+
+    {% if allowlist|default([]) %}
+    <div data-lc-component="table-wrap">
+      <table data-lc-component="table" data-lc-worker-allowlist>
+        <thead><tr><th>IP / CIDR</th><th>Note</th><th>Added</th>{% if can_manage|default(false) %}<th><span data-lc-component="visually-hidden">Actions</span></th>{% endif %}</tr></thead>
+        <tbody>
+          {% for e in allowlist %}
+          <tr data-lc-allowlist-entry data-lc-entry-id="{{ e.id }}">
+            <td><code data-lc-component="code">{{ e.cidr }}</code></td>
+            <td>{{ e.note|default('—') }}</td>
+            <td>{{ e.created_at|default('—') }}</td>
+            {% if can_manage|default(false) %}
+            <td>
+              <details data-lc-component="confirm">
+                <summary>Remove…</summary>
+                <p data-lc-component="hint">Workers connecting from {{ e.cidr }} will be blocked after removal.</p>
+                <form method="post" action="{{ request.url_for('worker_allowlist_remove', entry_id=e.id) }}" data-lc-component="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+                  <input type="hidden" name="next" value="{{ request.url.path }}">
+                  <button type="submit" data-lc-component="button" data-lc-variant="danger" data-lc-size="small">Remove entry</button>
+                </form>
+              </details>
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p data-lc-component="empty">No allowlist entries yet.</p>
+    {% endif %}
+
+    {% if can_manage|default(false) %}
+    <h3>Add an IP or CIDR</h3>
+    <form method="post" action="{{ request.url_for('worker_allowlist_add') }}" data-lc-form="worker-allowlist-add" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
+      <input type="hidden" name="next" value="{{ request.url.path }}">
+      <div data-lc-component="form-grid">
+        <div data-lc-component="field">
+          <label for="allowlist-cidr">IP or CIDR</label>
+          <input id="allowlist-cidr" name="cidr" type="text" placeholder="203.0.113.10/32" required>
+        </div>
+        <div data-lc-component="field">
+          <label for="allowlist-note">Note <span data-lc-component="optional">optional</span></label>
+          <input id="allowlist-note" name="note" type="text" maxlength="200" placeholder="Sender App on mail server">
+        </div>
+      </div>
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Add to allowlist</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

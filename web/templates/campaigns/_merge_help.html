@@ -1,0 +1,10 @@
+<div data-lc-component="alert" data-lc-variant="info">
+  <p><strong>Allowed merge variables</strong></p>
+  <ul data-lc-component="merge-help">
+    <li><code data-lc-component="code">{{ '{{first_name}}' }}</code> — the contact's first name; falls back to “there”.</li>
+    <li><code data-lc-component="code">{{ '{{company}}' }}</code> — the contact's company; falls back to “your company”.</li>
+    <li><code data-lc-component="code">{{ '{{sender_name}}' }}</code> — sender name from the policy, otherwise the workspace name.</li>
+    <li><code data-lc-component="code">{{ '{{legal_name}}' }}</code> — legal name from the policy, otherwise the workspace's legal name.</li>
+  </ul>
+  <p data-lc-component="hint">Only these four variables are allowed. Any other <code data-lc-component="code">{{ '{{' }}…{{ '}}' }}</code> variable, a malformed brace, a stray <code data-lc-component="code">{{ '}}' }}</code> or HTML is rejected.</p>
+</div>
