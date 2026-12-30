@@ -24,7 +24,7 @@
     {% if list.policy_name %}
     <dl data-lc-component="details">
       <div><dt>Policy</dt><dd>{{ list.policy_name }}</dd></div>
-      <div><dt>Module</dt><dd>{{ list.module_id|default('—') }}{% if list.module_version %} <span data-lc-component="muted">v{{ list.module_version }}</span>{% endif %}</dd></div>
+      <div><dt>Compliance type</dt><dd>{{ list.module_id|default('')|module_label }}{% if list.module_version %} <span data-lc-component="muted">v{{ list.module_version }}</span>{% endif %}</dd></div>
       <div><dt>Strictness</dt><dd>{{ list.strictness|default('—') }}</dd></div>
       <div><dt>Sticky mark</dt><dd>{% if list.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ list.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
     </dl>
@@ -41,7 +41,7 @@
         <select id="list-policy-change" name="policy_id" required>
           {% if not list.policy_name %}<option value="">Choose a policy</option>{% endif %}
           {% for p in policies %}
-          <option value="{{ p.id }}"{% if list.policy_id is defined and list.policy_id and p.id|string == list.policy_id|string %} selected{% endif %}>{{ p.name }} ({{ p.module_id }}, strictness {{ p.strictness }}{% if p.sticky_mark %}, sticky {{ p.sticky_mark }}{% endif %})</option>
+          <option value="{{ p.id }}"{% if list.policy_id is defined and list.policy_id and p.id|string == list.policy_id|string %} selected{% endif %}>{{ p.name }} — {{ p.module_id|module_label }} · Strictness {{ p.strictness }}{% if p.sticky_mark %} · Sticky mark {{ p.sticky_mark|upper }}{% endif %}</option>
           {% endfor %}
         </select>
         <p data-lc-component="hint">You may move to an equal or stricter policy. A lower-strictness policy or clearing the policy is refused.{% if list.sticky_mark %} Sticky marks already written are never removed.{% endif %}</p>

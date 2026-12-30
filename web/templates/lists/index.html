@@ -25,9 +25,10 @@
           <select id="list-policy" name="policy_id">
             <option value="">No policy yet</option>
             {% for p in policies|default([]) %}
-            <option value="{{ p.id }}">{{ p.name }} ({{ p.module_id }}, strictness {{ p.strictness }})</option>
+            <option value="{{ p.id }}">{{ p.name }} — {{ p.module_id|module_label }}</option>
             {% endfor %}
           </select>
+          <p data-lc-component="hint">Choose a policy you created under <a href="{{ request.url_for('policies_index') }}">Policies</a>. You can move to an equal or stricter policy later.</p>
         </div>
       </div>
       <button type="submit" data-lc-component="button" data-lc-variant="primary">Create list</button>

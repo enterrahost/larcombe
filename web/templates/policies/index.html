@@ -11,7 +11,8 @@
         <a data-lc-component="button" data-lc-variant="primary" data-lc-size="small" href="{{ request.url_for('policy_new') }}">New policy</a>
       </div>
     </div>
-    <p data-lc-component="muted">A policy names the compliance module and the sender wording a list sends under. Policies are never deleted; an unused policy can be disabled.</p>
+    <p data-lc-component="muted">A policy names the compliance type and the sender wording a list sends under. Policies are never deleted; an unused policy can be disabled.</p>
+    <p data-lc-component="hint">Strictness is a fixed score set by the compliance type; a higher number is stricter. A list may move to an equal or stricter policy, never a looser one.</p>
   </header>
 
   {% include "partials/notice.html" %}
@@ -25,13 +26,13 @@
     <div data-lc-component="table-wrap">
       <table data-lc-component="table">
         <thead>
-          <tr><th>Name</th><th>Module</th><th>Strictness</th><th>Sticky mark</th><th>Status</th><th>Lists</th><th><span data-lc-component="visually-hidden">Actions</span></th></tr>
+          <tr><th>Name</th><th>Compliance type</th><th>Strictness</th><th>Sticky mark</th><th>Status</th><th>Lists</th><th><span data-lc-component="visually-hidden">Actions</span></th></tr>
         </thead>
         <tbody>
           {% for p in policies %}
           <tr>
             <td>{% if p.disabled %}{{ p.name }}{% else %}<a href="{{ request.url_for('policy_edit', policy_id=p.id) }}">{{ p.name }}</a>{% endif %}</td>
-            <td>{{ p.module_id }} <span data-lc-component="muted">v{{ p.module_version }}</span></td>
+            <td>{{ p.module_id|module_label }} <span data-lc-component="muted">v{{ p.module_version }}</span></td>
             <td>{{ p.strictness }}</td>
             <td>{% if p.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ p.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</td>
             <td>{% if p.disabled %}<span data-lc-component="badge">Disabled</span>{% else %}<span data-lc-component="badge" data-lc-variant="success">Active</span>{% endif %}</td>

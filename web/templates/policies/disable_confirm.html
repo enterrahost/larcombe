@@ -12,7 +12,7 @@
   <section data-lc-component="card" data-lc-variant="plain">
     <dl data-lc-component="details">
       <div><dt>Policy</dt><dd>{{ policy.name }}</dd></div>
-      <div><dt>Module</dt><dd>{{ policy.module_id }} <span data-lc-component="muted">v{{ policy.module_version }}</span></dd></div>
+      <div><dt>Compliance type</dt><dd>{{ policy.module_id|module_label }} <span data-lc-component="muted">{{ policy.module_id }} v{{ policy.module_version }}</span></dd></div>
       <div><dt>Strictness</dt><dd>{{ policy.strictness }}</dd></div>
       <div><dt>Sticky mark</dt><dd>{% if policy.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ policy.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
       <div><dt>Lists using it</dt><dd>{{ list_count|default(0) }}</dd></div>

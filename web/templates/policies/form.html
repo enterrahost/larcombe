@@ -52,11 +52,11 @@
   {% set required_keys = m_schema.required|default([]) %}
   <section data-lc-component="card" data-lc-variant="plain" data-lc-module="{{ m.id }}">
     <div data-lc-component="section-header">
-      <h2>{{ m.id|upper }}</h2>
+      <h2>{{ m.id|module_name }}</h2>
       <span data-lc-component="badge">Strictness {{ m.strictness }}</span>
     </div>
     <dl data-lc-component="details">
-      <div><dt>Module</dt><dd>{{ m.id }} <span data-lc-component="muted">v{{ m.version }}</span></dd></div>
+      <div><dt>Compliance type</dt><dd>{{ m.id|module_label }} <span data-lc-component="muted">{{ m.id }} v{{ m.version }}</span></dd></div>
       <div><dt>Jurisdictions</dt><dd>{{ m.jurisdictions|join(', ') }}</dd></div>
       <div><dt>Strictness</dt><dd>{{ m.strictness }}</dd></div>
       <div><dt>Sticky mark</dt><dd>{% if m.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ m.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
@@ -72,7 +72,7 @@
       {% for key, spec in (m_schema.properties|default({})).items() %}
       {{ config_field('new-' ~ m.id, key, spec, key in required_keys, '') }}
       {% endfor %}
-      <button type="submit" data-lc-component="button" data-lc-variant="primary">Create {{ m.id|upper }} policy</button>
+      <button type="submit" data-lc-component="button" data-lc-variant="primary">Create {{ m.id|module_name }} policy</button>
     </form>
   </section>
   <p data-lc-component="hint"><a href="{{ request.url_for('policy_new') }}">Choose a different compliance type</a></p>
@@ -80,17 +80,17 @@
   {% for m in modules|default([]) %}
   <section data-lc-component="card" data-lc-variant="plain" data-lc-module-option="{{ m.id }}">
     <div data-lc-component="section-header">
-      <h2>{{ m.id|upper }}</h2>
+      <h2>{{ m.id|module_name }}</h2>
       <span data-lc-component="badge">Strictness {{ m.strictness }}</span>
     </div>
     <dl data-lc-component="details">
-      <div><dt>Module</dt><dd>{{ m.id }} <span data-lc-component="muted">v{{ m.version }}</span></dd></div>
+      <div><dt>Compliance type</dt><dd>{{ m.id|module_label }} <span data-lc-component="muted">{{ m.id }} v{{ m.version }}</span></dd></div>
       <div><dt>Jurisdictions</dt><dd>{{ m.jurisdictions|join(', ') }}</dd></div>
       <div><dt>Strictness</dt><dd>{{ m.strictness }}</dd></div>
       <div><dt>Sticky mark</dt><dd>{% if m.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ m.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
     </dl>
     <p data-lc-component="hint">Strictness and sticky mark are set by this module and cannot be lowered later.</p>
-    <p><a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('policy_new') }}?module_id={{ m.id|urlencode }}">Set up {{ m.id|upper }}</a></p>
+    <p><a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('policy_new') }}?module_id={{ m.id|urlencode }}">Set up {{ m.id|module_name }}</a></p>
   </section>
   {% else %}
   <p data-lc-component="empty">No compliance modules are available, so a policy cannot be created right now.</p>
@@ -107,7 +107,7 @@
   <section data-lc-component="card" data-lc-variant="plain">
     <h2>Policy details</h2>
     <dl data-lc-component="details">
-      <div><dt>Module</dt><dd>{{ policy.module_id }} <span data-lc-component="muted">v{{ policy.module_version }}</span></dd></div>
+      <div><dt>Compliance type</dt><dd>{{ policy.module_id|module_label }} <span data-lc-component="muted">{{ policy.module_id }} v{{ policy.module_version }}</span></dd></div>
       <div><dt>Strictness</dt><dd>{{ policy.strictness }}</dd></div>
       <div><dt>Sticky mark</dt><dd>{% if policy.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ policy.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
       <div><dt>Status</dt><dd>{% if policy.disabled %}<span data-lc-component="badge">Disabled</span>{% else %}<span data-lc-component="badge" data-lc-variant="success">Active</span>{% endif %}</dd></div>

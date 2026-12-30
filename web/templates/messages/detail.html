@@ -29,9 +29,9 @@
       <div><dt>Recipient</dt><dd>{{ message.display_name|default('—') }}<br><span data-lc-component="muted">{{ message.email }}</span></dd></div>
       <div><dt>Campaign</dt><dd><a href="{{ request.url_for('campaign_detail', campaign_id=message.campaign_id) }}">{{ message.campaign_name|default('—') }}</a></dd></div>
       <div><dt>Origin</dt><dd>{{ 'Follow-up draft' if message.origin is defined and message.origin == 'follow_up' else 'Campaign' }}</dd></div>
-      <div><dt>Message kind</dt><dd>{{ message.message_kind|default('—') }}</dd></div>
+      <div><dt>Message kind</dt><dd>{{ message.message_kind|default('')|message_kind_label }}</dd></div>
       <div><dt>Policy</dt><dd>{{ message.policy_name|default('—') }}</dd></div>
-      <div><dt>Module</dt><dd>{{ message.module_id|default('—') }}{% if message.module_version %} <span data-lc-component="muted">v{{ message.module_version }}</span>{% endif %}</dd></div>
+      <div><dt>Compliance type</dt><dd>{{ message.module_id|default('')|module_label }}{% if message.module_version %} <span data-lc-component="muted">v{{ message.module_version }}</span>{% endif %}</dd></div>
       <div><dt>Attempts</dt><dd>{{ message.attempt_count|default(0) }}</dd></div>
       <div><dt>Created</dt><dd>{{ message.created_at|default('—') }}</dd></div>
       <div><dt>Approved</dt><dd>{{ message.approved_at|default('—') }}</dd></div>
@@ -74,7 +74,7 @@
         </div>
         <dl data-lc-component="details">
           {% if e.reason_code %}<div><dt>Reason</dt><dd><code data-lc-component="code">{{ e.reason_code }}</code></dd></div>{% endif %}
-          <div><dt>Module</dt><dd>{{ e.module_id|default(message.module_id) }}{% if e.module_version %} <span data-lc-component="muted">v{{ e.module_version }}</span>{% endif %}</dd></div>
+          <div><dt>Compliance type</dt><dd>{{ e.module_id|default(message.module_id)|module_label }}{% if e.module_version %} <span data-lc-component="muted">v{{ e.module_version }}</span>{% endif %}</dd></div>
         </dl>
         {% if e.explanation %}<p data-lc-component="explanation">{{ e.explanation }}</p>{% endif %}
         {% if e.sources is defined and e.sources %}

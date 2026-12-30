@@ -93,6 +93,7 @@ from larcombe_core.g5.tokens import (
 )
 from larcombe_core.g5.worker_api import build_worker_router
 from larcombe_core.services.identity import find_user_by_email
+from larcombe_core.ui_labels import TEMPLATE_FILTERS
 
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
@@ -1059,6 +1060,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.cipher = cipher
     app.state.templates = Jinja2Templates(directory=str(cfg.web_dir / "templates"))
     templates: Jinja2Templates = app.state.templates
+    templates.env.filters.update(TEMPLATE_FILTERS)
     if resolved.admin_database_url:
         observation_engine = create_engine(resolved.admin_database_url)
         try:

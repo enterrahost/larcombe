@@ -17,7 +17,7 @@
       <div><dt>Status</dt><dd><span data-lc-component="badge">{{ campaign.status|capitalize }}</span></dd></div>
       <div><dt>List</dt><dd>{{ campaign.list_name|default('—') }}</dd></div>
       <div><dt>Policy</dt><dd>{{ campaign.policy_name|default('—') }}</dd></div>
-      <div><dt>Message kind</dt><dd>{{ campaign.message_kind|default('—') }}</dd></div>
+      <div><dt>Message kind</dt><dd>{{ campaign.message_kind|default('')|message_kind_label }}</dd></div>
     </dl>
 
     {% if contacts|default([]) %}

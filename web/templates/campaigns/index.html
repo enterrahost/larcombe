@@ -32,7 +32,7 @@
     <div data-lc-component="table-wrap">
       <table data-lc-component="table">
         <thead>
-          <tr><th>Name</th><th>Status</th><th>List</th><th>Policy</th><th>Kind</th><th>Messages</th><th><span data-lc-component="visually-hidden">Actions</span></th></tr>
+          <tr><th>Name</th><th>Status</th><th>List</th><th>Policy</th><th>Message kind</th><th>Messages</th><th><span data-lc-component="visually-hidden">Actions</span></th></tr>
         </thead>
         <tbody>
           {% for c in campaigns %}
@@ -42,7 +42,7 @@
             <td><span data-lc-component="badge" data-lc-variant="{{ status_variants.get(c.status, 'info') }}">{{ c.status|capitalize }}</span></td>
             <td>{{ c.list_name|default('—') }}</td>
             <td>{{ c.policy_name|default('—') }}</td>
-            <td>{{ c.message_kind|default('—') }}</td>
+            <td>{{ c.message_kind|default('')|message_kind_label }}</td>
             <td>
               {% set ns = namespace(parts=[]) %}
               {% for key, label in state_rows %}

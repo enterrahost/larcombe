@@ -4,12 +4,12 @@
 <section id="compliance" data-lc-component="card" data-lc-variant="plain" data-lc-section="compliance">
   <div data-lc-component="section-header">
     <h2>Compliance sources and decisions</h2>
-    <span data-lc-component="badge">{{ policy.module_id }} v{{ policy.module_version }}</span>
+    <span data-lc-component="badge">{{ policy.module_id|module_name }} v{{ policy.module_version }}</span>
   </div>
   <p data-lc-component="muted">The module version, strictness and sticky mark are pinned to this policy. The sources below are the public references behind the rules. Decisions are the most recent events recorded for this policy (up to 50, newest first); recipients and message content are never shown here.</p>
 
   <dl data-lc-component="details">
-    <div><dt>Pinned module</dt><dd>{{ policy.module_id }} <span data-lc-component="muted">v{{ policy.module_version }}</span></dd></div>
+    <div><dt>Pinned module</dt><dd>{{ policy.module_id|module_label }} <span data-lc-component="muted">{{ policy.module_id }} v{{ policy.module_version }}</span></dd></div>
     <div><dt>Strictness</dt><dd>{{ policy.strictness }}</dd></div>
     <div><dt>Sticky mark</dt><dd>{% if policy.sticky_mark %}<span data-lc-component="badge" data-lc-variant="warning">{{ policy.sticky_mark }}</span>{% else %}<span data-lc-component="muted">None</span>{% endif %}</dd></div>
   </dl>
@@ -65,7 +65,7 @@
         </div>
         <dl data-lc-component="details">
           <div><dt>Message</dt><dd>{% if e.message_id %}<code data-lc-component="code" data-lc-event-message>{{ e.message_id|string }}</code>{% else %}<span data-lc-component="muted">—</span>{% endif %}</dd></div>
-          <div><dt>Module</dt><dd>{{ e.module_id|default(policy.module_id) }}{% if e.module_version %} <span data-lc-component="muted">v{{ e.module_version }}</span>{% endif %}</dd></div>
+          <div><dt>Compliance type</dt><dd>{{ e.module_id|default(policy.module_id)|module_label }}{% if e.module_version %} <span data-lc-component="muted">v{{ e.module_version }}</span>{% endif %}</dd></div>
           {% if e.reason_code %}<div><dt>Reason</dt><dd><code data-lc-component="code" data-lc-event-reason>{{ e.reason_code }}</code></dd></div>{% endif %}
         </dl>
         {% if e.explanation %}<p data-lc-component="explanation" data-lc-event-explanation>{{ e.explanation }}</p>{% endif %}

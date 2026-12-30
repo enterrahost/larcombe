@@ -77,8 +77,8 @@
     <dl data-lc-component="details">
       <div><dt>List</dt><dd>{{ campaign.list_name|default('—') }}</dd></div>
       <div><dt>Policy</dt><dd>{{ campaign.policy_name|default('—') }}</dd></div>
-      <div><dt>Module</dt><dd>{{ campaign.module_id|default('—') }}{% if campaign.module_version %} <span data-lc-component="muted">v{{ campaign.module_version }}</span>{% endif %}</dd></div>
-      <div><dt>Message kind</dt><dd><span data-lc-component="badge">{{ campaign.message_kind|default('—') }}</span></dd></div>
+      <div><dt>Compliance type</dt><dd>{{ campaign.module_id|default('')|module_label }}{% if campaign.module_version %} <span data-lc-component="muted">v{{ campaign.module_version }}</span>{% endif %}</dd></div>
+      <div><dt>Message kind</dt><dd><span data-lc-component="badge">{{ campaign.message_kind|default('')|message_kind_label }}</span></dd></div>
       <div><dt>Messages</dt><dd>{{ total|default(0) }}</dd></div>
     </dl>
     {% if campaign.status == 'draft' %}
