@@ -98,9 +98,14 @@ the allowlist.
 Signing in opens the **Dashboard** at `/`. Every role can view it read-only.
 It shows what needs attention, the five-step workflow, a getting-started
 checklist until the first send, and live tenant totals. The first dashboard
-visit opens a short guided tour; **Guide** in the account bar (also `/guide`)
-explains every page and key term in plain language. The tour and checklist use
-browser storage only and do not change tenant data.
+visit opens a short guided tour. Every authenticated portal page (menu
+sections and their detail/form pages) has its own short walkthrough: the first
+visit to a page opens it automatically, and **Help** in the account bar replays
+that page's steps at any time. Completion is remembered per page in browser
+storage. **Guide** in the account bar (also `/guide`) explains every page and
+key term in plain language. The tour and checklist use browser storage only and
+do not change tenant data. Sign-in, invite and public unsubscribe pages do not
+run portal tours.
 
 Dashboard totals are read from the tenant's existing records:
 

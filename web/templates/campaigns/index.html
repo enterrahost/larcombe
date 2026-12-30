@@ -5,12 +5,12 @@
 {% set status_variants = {'active': 'success', 'paused': 'warning', 'archived': 'info'} %}
 {% set state_rows = [('draft', 'Draft'), ('approved', 'Approved'), ('held', 'Held'), ('pending_review', 'Needs review'), ('dispatched', 'Dispatched'), ('possibly_sent', 'Possibly sent'), ('sent', 'Sent'), ('failed', 'Failed'), ('replied', 'Replied')] %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Outreach</p>
     <div data-lc-component="section-header">
       <h1 data-lc-component="heading" data-lc-level="1">Campaigns</h1>
       {% if can_manage %}
-      <div data-lc-component="actions">
+      <div data-lc-component="actions" data-lc-tour="campaign-new">
         <a data-lc-component="button" data-lc-variant="primary" data-lc-size="small" href="{{ request.url_for('campaign_new') }}">New campaign</a>
       </div>
       {% endif %}
@@ -23,7 +23,7 @@
   <p data-lc-component="alert" data-lc-variant="info">You have read-only access to campaigns.</p>
   {% endif %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="campaign-table">
     <div data-lc-component="section-header">
       <h2>Your campaigns</h2>
       <span data-lc-component="count">{{ total|default(0) }} in total</span>

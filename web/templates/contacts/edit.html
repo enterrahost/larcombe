@@ -3,7 +3,7 @@
 {% block page_id %}contact-edit{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('contacts_index') }}">Contacts</a></p>
     <div data-lc-component="section-header">
       <h1 data-lc-component="heading" data-lc-level="1">Edit contact</h1>
@@ -16,7 +16,7 @@
 
   {% include "partials/notice.html" %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="contact-form">
     <h2>Contact details</h2>
     <p data-lc-component="alert" data-lc-variant="info">An email address cannot be changed. If the person has a new address, create a new contact; the old address keeps its compliance history and the new one starts without it.</p>
     <form method="post" action="{{ request.url_for('contact_update', contact_id=contact.id) }}" data-lc-form="contact-edit" novalidate>
@@ -44,7 +44,7 @@
           <p data-lc-component="hint" id="contact-edit-country-hint">Two-letter code, for example ZA or US.</p>
         </div>
       </div>
-      <div data-lc-component="form-actions">
+      <div data-lc-component="form-actions" data-lc-tour="contact-actions">
         <button type="submit" data-lc-component="button" data-lc-variant="primary">Save changes</button>
         <a data-lc-component="button" data-lc-variant="quiet" href="{{ request.url_for('contacts_index') }}">Back to contacts</a>
       </div>

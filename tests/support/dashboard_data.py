@@ -149,6 +149,7 @@ def seed_populated_dashboard(
         policy1 = repo.add_policy(
             name="CAN-SPAM",
             module_id="can-spam",
+            module_version="0.1.0",
             strictness=10,
             sticky_mark=None,
             config={"postal_address": "1 Test Road", "opt_out_line": "Reply STOP"},
@@ -156,6 +157,7 @@ def seed_populated_dashboard(
         policy2 = repo.add_policy(
             name="POPIA",
             module_id="popia",
+            module_version="0.1.0",
             strictness=50,
             sticky_mark="popia",
             config={
@@ -167,6 +169,7 @@ def seed_populated_dashboard(
         policy_disabled = repo.add_policy(
             name="Disabled policy",
             module_id="can-spam",
+            module_version="0.1.0",
             strictness=10,
             sticky_mark=None,
             config={"postal_address": "1 Test Road", "opt_out_line": "Reply STOP"},
@@ -209,6 +212,7 @@ def seed_populated_dashboard(
             message_kind="sequence",
             template_json={"subject": "Hi", "body": "Hello"},
         )
+        campaign_ids = {"main": str(campaign1.id)}
         for status in ("active", "paused", "archived"):
             campaign = repo.add_campaign(
                 list_id=list1.id,
@@ -218,8 +222,11 @@ def seed_populated_dashboard(
                 template_json={"subject": "Hi", "body": "Hello"},
             )
             repo.update(Campaign, campaign.id, status=status)
+            campaign_ids[status] = str(campaign.id)
 
-        _add_message(repo, campaign1, alice, policy1, state="draft")
+        message_ids: dict[str, Any] = {}
+        draft = _add_message(repo, campaign1, alice, policy1, state="draft")
+        message_ids["draft"] = str(draft.id)
         _add_message(repo, campaign1, alice, policy1, state="approved")
         _add_message(repo, campaign1, alice, policy1, state="dispatched")
         sent = _add_message(
@@ -230,6 +237,7 @@ def seed_populated_dashboard(
             state="sent",
             sent_at=now - timedelta(days=1),
         )
+        message_ids["sent"] = str(sent.id)
         replied = _add_message(
             repo,
             campaign1,
@@ -238,6 +246,7 @@ def seed_populated_dashboard(
             state="replied",
             sent_at=now - timedelta(days=2),
         )
+        message_ids["replied"] = str(replied.id)
         _add_message(repo, campaign1, alice, policy1, state="possibly_sent")
         _add_message(repo, campaign1, alice, policy1, state="held")
         _add_message(repo, campaign1, alice, policy1, state="pending_review")
@@ -257,6 +266,7 @@ def seed_populated_dashboard(
             state="failed",
             updated_at=now - timedelta(hours=2),
         )
+        message_ids["failed"] = [str(failed1.id), str(failed2.id)]
         _add_failed_event(
             repo,
             failed1,
@@ -267,15 +277,39 @@ def seed_populated_dashboard(
             repo, failed2, "smtp_4xx", reported_at=now - timedelta(hours=2)
         )
 
-        _add_reply(repo, cipher, sent, "positive", now - timedelta(days=1), index=1)
-        _add_reply(repo, cipher, replied, "positive", now - timedelta(days=40), index=2)
-        _add_reply(repo, cipher, None, "positive", now - timedelta(days=1), index=3)
-        _add_reply(repo, cipher, replied, "negative", now - timedelta(days=1), index=4)
-        _add_reply(repo, cipher, replied, "opt_out", now - timedelta(days=1), index=5)
-        _add_reply(
-            repo, cipher, replied, "auto_reply", now - timedelta(days=40), index=6
-        )
-        _add_reply(repo, cipher, replied, "unknown", now - timedelta(days=1), index=7)
+        reply_ids = [
+            str(_add_reply(repo, cipher, sent, "positive", now - timedelta(days=1), index=1).id),
+            str(
+                _add_reply(
+                    repo, cipher, replied, "positive", now - timedelta(days=40), index=2
+                ).id
+            ),
+            str(
+                _add_reply(
+                    repo, cipher, None, "positive", now - timedelta(days=1), index=3
+                ).id
+            ),
+            str(
+                _add_reply(
+                    repo, cipher, replied, "negative", now - timedelta(days=1), index=4
+                ).id
+            ),
+            str(
+                _add_reply(
+                    repo, cipher, replied, "opt_out", now - timedelta(days=1), index=5
+                ).id
+            ),
+            str(
+                _add_reply(
+                    repo, cipher, replied, "auto_reply", now - timedelta(days=40), index=6
+                ).id
+            ),
+            str(
+                _add_reply(
+                    repo, cipher, replied, "unknown", now - timedelta(days=1), index=7
+                ).id
+            ),
+        ]
 
         repo.put_setting(
             "pacing",
@@ -295,5 +329,79 @@ def seed_populated_dashboard(
             "tenant_id": str(tenant_id),
             "list_ids": [str(list1.id), str(list2.id)],
             "contact_ids": [str(alice.id), str(bob.id), str(carol.id)],
-            "reply_ids": [],
+            "policy_ids": {
+                "can_spam": str(policy1.id),
+                "popia": str(policy2.id),
+                "disabled": str(policy_disabled.id),
+            },
+            "campaign_ids": campaign_ids,
+            "message_ids": message_ids,
+            "reply_ids": reply_ids,
         }
+
+
+def seed_follow_up_draft(
+    engine: Engine,
+    cipher,
+    tenant_id: str | uuid.UUID,
+    *,
+    now: datetime,
+    list_id: str,
+    policy_id: str,
+    contact_id: str,
+    source_campaign_id: str,
+    source_reply_id: str,
+    domain: str,
+) -> str:
+    """Insert one draft follow-up campaign/message for the edit-page tour."""
+    template = {
+        "subject": "Following up",
+        "body": (
+            "Hi {{first_name}},\n\nThank you for your reply. "
+            "Would you like more information?\n\n{{unsubscribe_url}}"
+        ),
+    }
+    with Session(engine) as session:
+        repo = tenant_repository(session, tenant_id, cipher=cipher)
+        key_id, key_version = cipher.key_metadata(repo.tenant_id)
+        campaign = Campaign(
+            tenant_id=repo.tenant_id,
+            list_id=uuid.UUID(list_id),
+            policy_id=uuid.UUID(policy_id),
+            name="Follow-up: Main campaign",
+            template_json=template,
+            message_kind="follow_up",
+            origin="follow_up",
+            source_campaign_id=uuid.UUID(source_campaign_id),
+            source_reply_event_id=uuid.UUID(source_reply_id),
+            follow_up_template_source="tenant",
+            status="active",
+        )
+        repo.add(campaign)
+        message_id = uuid.uuid4()
+        message = Message(
+            id=message_id,
+            tenant_id=repo.tenant_id,
+            campaign_id=campaign.id,
+            contact_id=uuid.UUID(contact_id),
+            policy_id=uuid.UUID(policy_id),
+            message_kind="follow_up",
+            origin="follow_up",
+            follow_up_reply_event_id=uuid.UUID(source_reply_id),
+            draft_template_json=template,
+            unsubscribe_link_rendered=True,
+            state="draft",
+            subject_enc=None,
+            body_enc=None,
+            key_id=key_id,
+            key_version=key_version,
+            sending_domain=domain,
+            scheduled_at=now,
+            attempt_count=0,
+            approved_by=None,
+            approved_at=None,
+            error=None,
+        )
+        repo.add(message)
+        session.commit()
+        return str(message_id)

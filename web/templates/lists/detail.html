@@ -3,7 +3,7 @@
 {% block page_id %}list-detail{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('lists_index') }}">Lists</a></p>
     <div data-lc-component="section-header">
       <h1 data-lc-component="heading" data-lc-level="1">{{ list.name }}</h1>
@@ -16,7 +16,7 @@
 
   {% include "partials/notice.html" %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="list-policy">
     <div data-lc-component="section-header">
       <h2>Policy</h2>
       {% if list.policy_name %}<span data-lc-component="badge">{{ list.policy_name }}</span>{% endif %}
@@ -53,7 +53,7 @@
     {% endif %}
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="list-members">
     <div data-lc-component="section-header">
       <h2>Members</h2>
       <span data-lc-component="count">{{ total|default(list.member_count) }} in total</span>
@@ -90,7 +90,7 @@
     {% include "partials/pagination.html" %}
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="list-add">
     <h2>Add an existing contact</h2>
     <form method="post" action="{{ request.url_for('list_member_add', list_id=list.id) }}" data-lc-form="list-member-add">
       <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
@@ -103,7 +103,7 @@
     </form>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="list-import">
     <h2>Import a CSV</h2>
     <form method="post" action="{{ request.url_for('list_import', list_id=list.id) }}" enctype="multipart/form-data" data-lc-form="list-import">
       <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">

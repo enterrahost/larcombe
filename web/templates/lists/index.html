@@ -3,7 +3,7 @@
 {% block page_id %}lists{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Audience</p>
     <h1 data-lc-component="heading" data-lc-level="1">Lists</h1>
     <p data-lc-component="muted">Lists group the contacts you intend to mail. Each list carries one compliance policy; a stricter policy can be applied later, but never a looser one.</p>
@@ -11,7 +11,7 @@
 
   {% include "partials/notice.html" %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="list-new">
     <h2>New list</h2>
     <form method="post" action="{{ request.url_for('list_create') }}" data-lc-form="list-create" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
@@ -36,7 +36,7 @@
     <p data-lc-component="hint">You can leave the policy for later. Contacts are added to a list on its page after it exists.</p>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="list-table">
     <div data-lc-component="section-header">
       <h2>Your lists</h2>
       <span data-lc-component="count">{{ total|default(0) }} in total</span>

@@ -5,7 +5,7 @@
 {% block page_id %}contacts{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Audience</p>
     <h1 data-lc-component="heading" data-lc-level="1">Contacts</h1>
     <p data-lc-component="muted">People your workspace may contact. A contact's compliance state lives in the ledgers, not in this record, so deleting a contact never clears a mark, an opt-out or the audit log.</p>
@@ -13,7 +13,7 @@
 
   {% include "partials/notice.html" %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="contact-new">
     <h2>New contact</h2>
     <form method="post" action="{{ request.url_for('contact_create') }}" data-lc-form="contact-create" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
@@ -45,12 +45,12 @@
     <p data-lc-component="hint">Creating a contact does not mail them and does not add them to a list. Use a list to add them to outreach.</p>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="contact-list">
     <div data-lc-component="section-header">
       <h2>Your contacts</h2>
       <span data-lc-component="count">{{ total|default(0) }} in total</span>
     </div>
-    <form method="get" action="{{ request.url_for('contacts_index') }}" data-lc-form="contact-filter">
+    <form method="get" action="{{ request.url_for('contacts_index') }}" data-lc-form="contact-filter" data-lc-tour="contact-filters">
       <div data-lc-component="form-grid">
         <div data-lc-component="field">
           <label for="contact-filter-email">Find by exact email</label>

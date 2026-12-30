@@ -6,7 +6,7 @@
 {% block page_id %}settings-dns{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Settings</p>
     <h1 data-lc-component="heading" data-lc-level="1">DNS diagnostics</h1>
     <p data-lc-component="muted">Look up the SPF, DKIM and DMARC records for a sending domain. This is diagnostics only: it never changes your DNS, sends mail or certifies a message.</p>
@@ -18,7 +18,7 @@
   <p data-lc-component="alert" data-lc-variant="info">You have read-only access. Changing DNS settings requires an owner or operator.</p>
   {% endif %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="dns-form">
     <h2>Domain and selector</h2>
     {% if not domains|default([]) %}
     <p data-lc-component="alert" data-lc-variant="warning">No sending domains are configured for this workspace. Add a sending domain before checking DNS records.</p>
@@ -61,7 +61,7 @@
       <div><dt>Mode</dt><dd>{{ d.mode or 'warn' }}</dd></div>
     </dl>
     {% endif %}
-    <div data-lc-component="form-actions">
+    <div data-lc-component="form-actions" data-lc-tour="dns-check">
       {% if d.domain %}
       <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('settings_dns') }}?check=1" data-lc-dns-check>Check now</a>
       {% else %}
@@ -74,7 +74,7 @@
 
   {% if result is defined and result %}
   {% set r = result %}
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-dns-result>
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-dns-result data-lc-tour="dns-result">
     <div data-lc-component="section-header">
       <h2>Check result</h2>
       <span data-lc-component="badge">Diagnostic</span>

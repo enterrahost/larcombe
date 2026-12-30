@@ -3,11 +3,11 @@
 {% block page_id %}policies{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Compliance</p>
     <div data-lc-component="section-header">
       <h1 data-lc-component="heading" data-lc-level="1">Policies</h1>
-      <div data-lc-component="actions">
+      <div data-lc-component="actions" data-lc-tour="policy-new">
         <a data-lc-component="button" data-lc-variant="primary" data-lc-size="small" href="{{ request.url_for('policy_new') }}">New policy</a>
       </div>
     </div>
@@ -17,7 +17,7 @@
 
   {% include "partials/notice.html" %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="policy-table">
     <div data-lc-component="section-header">
       <h2>Your policies</h2>
       <span data-lc-component="count">{{ total|default(0) }} in total</span>

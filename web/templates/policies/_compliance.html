@@ -1,7 +1,7 @@
 {% set source_map = {} %}
 {% for s in compliance_sources|default([]) %}{% set _ = source_map.update({s.id: s}) %}{% endfor %}
 {% set decision_variants = {'allowed': 'success', 'denied': 'danger', 'held': 'warning'} %}
-<section id="compliance" data-lc-component="card" data-lc-variant="plain" data-lc-section="compliance">
+<section id="compliance" data-lc-component="card" data-lc-variant="plain" data-lc-section="compliance" data-lc-tour="policy-compliance">
   <div data-lc-component="section-header">
     <h2>Compliance sources and decisions</h2>
     <span data-lc-component="badge">{{ policy.module_id|module_name }} v{{ policy.module_version }}</span>

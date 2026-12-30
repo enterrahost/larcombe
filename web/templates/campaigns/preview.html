@@ -3,7 +3,7 @@
 {% block page_id %}campaign-preview{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('campaign_detail', campaign_id=campaign.id) }}">{{ campaign.name }}</a></p>
     <h1 data-lc-component="heading" data-lc-level="1">Preview</h1>
     <p data-lc-component="muted">Preview renders the template and footer for a contact on the fly. It creates no messages, takes no claim and records no compliance decision.</p>
@@ -11,7 +11,7 @@
 
   <p data-lc-component="alert" data-lc-variant="info">Preview only. Opening this page or changing the contact never activates the campaign, approves a message or changes any compliance state.</p>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="preview-pick">
     <dl data-lc-component="details">
       <div><dt>Campaign</dt><dd>{{ campaign.name }}</dd></div>
       <div><dt>Status</dt><dd><span data-lc-component="badge">{{ campaign.status|capitalize }}</span></dd></div>
@@ -45,7 +45,7 @@
   {% endif %}
 
   {% for p in previews|default([]) %}
-  <article data-lc-component="card" data-lc-variant="plain" data-lc-preview data-lc-preview-contact="{{ p.contact_id }}">
+  <article data-lc-component="card" data-lc-variant="plain" data-lc-preview data-lc-preview-contact="{{ p.contact_id }}" data-lc-tour="preview-letter">
     <div data-lc-component="section-header">
       <h2>Message for {{ p.email }}</h2>
       <span data-lc-component="badge">Preview</span>

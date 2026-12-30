@@ -6,11 +6,11 @@
 {% block page_id %}campaign-detail{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('campaigns_index') }}">Campaigns</a></p>
     <div data-lc-component="section-header">
       <h1 data-lc-component="heading" data-lc-level="1">{{ campaign.name }}</h1>
-      <div data-lc-component="actions">
+      <div data-lc-component="actions" data-lc-tour="campaign-actions">
         <span data-lc-component="badge" data-lc-variant="{{ status_variants.get(campaign.status, 'info') }}">{{ campaign.status|capitalize }}</span>
         <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ request.url_for('campaign_preview', campaign_id=campaign.id) }}">Preview</a>
         {% if campaign.status == 'draft' and can_manage|default(false) %}
@@ -72,7 +72,7 @@
   </div>
   {% endif %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="campaign-summary">
     <h2>Campaign summary</h2>
     <dl data-lc-component="details">
       <div><dt>List</dt><dd>{{ campaign.list_name|default('—') }}</dd></div>
@@ -86,7 +86,7 @@
     {% endif %}
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="campaign-messages">
     <div data-lc-component="section-header">
       <h2>Messages</h2>
       <span data-lc-component="count">{{ total|default(messages|default([])|length) }} in total</span>

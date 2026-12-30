@@ -21,6 +21,7 @@ import pyotp
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
+from tour_support import disable_auto_tours
 
 from larcombe_core.audit_chain import configure_audit_ring
 from larcombe_core.auth.bootstrap import bootstrap
@@ -228,6 +229,7 @@ def test_g6_unsubscribe_replies_followups_dns_and_settings(live_app) -> None:
         except PlaywrightError as exc:  # pragma: no cover
             pytest.fail(f"Chromium is not installed for Playwright. ({exc})")
         context = browser.new_context(viewport={"width": 1366, "height": 900})
+        disable_auto_tours(context)
         page = context.new_page()
         page_errors: list[str] = []
         console_errors: list[str] = []

@@ -7,7 +7,7 @@
 {% block page_id %}reply-detail{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('replies_index') }}">Replies</a></p>
     <div data-lc-component="section-header">
       <h1 data-lc-component="heading" data-lc-level="1">Reply</h1>
@@ -24,7 +24,7 @@
   <p data-lc-component="alert" data-lc-variant="warning">This reply is quarantined. No consent, suppression or message state was changed automatically. An operator can review it and pause a campaign separately.{% if reply.quarantine_reason %} Reason: <code data-lc-component="code">{{ reply.quarantine_reason }}</code>.{% endif %}</p>
   {% endif %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="reply-summary">
     <h2>Reply summary</h2>
     <dl data-lc-component="details">
       <div><dt>From</dt><dd>{{ reply.email or '—' }}</dd></div>
@@ -50,7 +50,7 @@
     {% endif %}
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="reply-body">
     <h2>Reply body</h2>
     <p data-lc-component="hint">Visible only to authorised users in this workspace. Reply text is never written to the audit log.</p>
     <pre data-lc-component="letter">{{ reply.body|default('') }}</pre>
@@ -78,7 +78,7 @@
   </section>
   {% endif %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="reply-follow-up">
     <h2>Follow-up</h2>
     {% if reply.follow_up_message_id %}
     <p data-lc-component="muted">A follow-up draft exists for this reply.</p>

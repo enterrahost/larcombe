@@ -211,8 +211,9 @@ Use the portal to create the sending legal entity's policy (CAN-SPAM or
 POPIA), a list, contacts and a campaign. This release seeds no policy and
 cannot authorise a send without one. Signing in opens the **Dashboard** with
 the workflow, a getting-started checklist, delivery and reply totals and DNS
-setup health; **Guide** in the account bar (or `/guide`) explains every page
-and key term, and a short first-visit tour walks through the main areas.
+setup health. Every portal page has its own short first-visit walkthrough, and
+**Help** in the account bar replays the current page's steps. **Guide** (or
+`/guide`) explains every page and key term in plain language.
 
 ### 4. Optional test-database helpers
 

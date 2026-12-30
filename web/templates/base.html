@@ -11,7 +11,9 @@
   <script src="{{ request.url_for('static', path='js/auth.js') }}" defer></script>
   <script src="{{ request.url_for('static', path='js/guide.js') }}" defer></script>
 </head>
-<body data-lc-page="{% block page_id %}page{% endblock %}" data-lc-home-url="{{ request.url_for('home') }}">
+{% set lc_page_id = self.page_id()|trim %}
+{% set lc_tour_excluded = lc_page_id in ['login', 'invite', 'totp-setup', 'step-up', 'recovery-codes', 'error', 'unsubscribe', 'unsubscribe-invalid'] %}
+<body data-lc-page="{{ lc_page_id }}" data-lc-home-url="{{ request.url_for('home') }}">
   <a data-lc-component="skip-link" href="#main">Skip to content</a>
   <header data-lc-region="topbar">
     <div data-lc-component="topbar-inner">
@@ -33,7 +35,8 @@
         <a href="{{ request.url_for('sessions_page') }}"{% if current_path == '/account/sessions' %} aria-current="page"{% endif %}>Sessions</a>
       </nav>
       <div data-lc-component="account-chip">
-        <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" data-lc-tour="help" href="{{ request.url_for('guide_page') }}"{% if current_path == '/guide' %} aria-current="page"{% endif %}>Guide</a>
+        {% if not lc_tour_excluded %}<button type="button" data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" data-lc-action="start-tour" data-lc-tour="help" aria-label="Show this page's walkthrough" title="Show this page's walkthrough">Help</button>{% endif %}
+        <a data-lc-component="button" data-lc-variant="quiet" data-lc-size="small" data-lc-tour="guide" href="{{ request.url_for('guide_page') }}"{% if current_path == '/guide' %} aria-current="page"{% endif %}>Guide</a>
         {% if tenant_name %}<span data-lc-component="badge" data-lc-variant="tenant">{{ tenant_name }}</span>{% endif %}
         {% if user_display_name %}<span data-lc-component="user-name">{{ user_display_name }}</span>{% endif %}
         <form method="post" action="{{ request.url_for('logout') }}" data-lc-component="logout">

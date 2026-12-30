@@ -121,12 +121,26 @@ def test_empty_dashboard_checklist_workflow_zero_states_and_guide(
         assert 'data-lc-action="start-tour"' in body
         assert f'href="{g3_real_settings.origin}/guide"' in body
         # The first-run tour markup is present but starts hidden (no JS needed
-        # for the page itself to work); the external script is loaded deferred.
+        # for the page itself to work); steps now live in guide.js, so the
+        # partial is overlay-only and the external script is loaded deferred.
         assert re.search(r"<div data-lc-tour-overlay hidden>", body)
-        assert len(re.findall(r"<li data-lc-tour-step\b", body)) == 6
+        assert "data-lc-tour-dialog" in body
+        assert "data-lc-tour-step" not in body
+        assert "data-lc-tour-steps" not in body
         assert body.count("js/guide.js") == 1
         assert 'data-lc-tour="nav"' in body
         assert 'data-lc-tour="help"' in body
+        # Persistent Help button (account bar) and Guide link are separate
+        # controls: Help replays the page tour, Guide opens the full reference.
+        help_button = re.search(
+            r'<button[^>]*data-lc-action="start-tour"[^>]*data-lc-tour="help"'
+            r"[^>]*>Help</button>",
+            body,
+            re.S,
+        )
+        assert help_button is not None
+        assert "Show this page" in help_button.group(0)
+        assert re.search(r'<a[^>]*data-lc-tour="guide"[^>]*>Guide</a>', body, re.S)
         # Navigation: Dashboard is current; existing links remain.
         nav = re.search(
             r'<nav[^>]*data-lc-component="nav"[^>]*>(.*?)</nav>', body, re.S
@@ -220,6 +234,8 @@ def test_empty_dashboard_checklist_workflow_zero_states_and_guide(
         guide_plain = _clean(page)
         assert "no DSN or mailbox-provider bounce/complaint webhook" in guide_plain
         assert "not post-send bounce tracking" in guide_plain
+        assert "Every portal page has its own short walkthrough" in guide_plain
+        assert "Help" in guide_plain and "Guide" in guide_plain
         assert "Approve messages" in guide_plain
         guide_workflow_review = re.search(
             r'<li data-lc-workflow-step="review">.*?</li>', page, re.S

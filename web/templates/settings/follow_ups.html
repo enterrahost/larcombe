@@ -7,7 +7,7 @@
 {% block page_id %}settings-follow-ups{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Settings</p>
     <h1 data-lc-component="heading" data-lc-level="1">Follow-up template</h1>
     <p data-lc-component="muted">This template is used for POPIA follow-up drafts created from positive replies. Drafts always start as drafts and need explicit operator approval.</p>
@@ -24,7 +24,7 @@
   <p data-lc-component="alert" data-lc-variant="info">A custom follow-up template is set and will be used for new follow-up drafts.</p>
   {% endif %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="follow-up-settings-template">
     <h2>Template</h2>
     {% if can_manage|default(false) %}
     <form method="post" action="{{ request.url_for('settings_follow_ups_update') }}" data-lc-form="follow-up-template" novalidate>
@@ -39,7 +39,7 @@
         <textarea id="follow-up-template-body" name="body" rows="14" maxlength="10000" required>{{ v_body }}</textarea>
         <p data-lc-component="hint">Plain text only; HTML is not interpreted. The opt-out line, postal address and legal name are appended automatically from the policy and sender identity.</p>
       </div>
-      <div data-lc-component="alert" data-lc-variant="info" data-lc-merge-help>
+      <div data-lc-component="alert" data-lc-variant="info" data-lc-merge-help data-lc-tour="follow-up-settings-merge">
         <p><strong>Allowed template variables</strong></p>
         <ul data-lc-component="merge-help">
           <li><code data-lc-component="code">{{ '{{first_name}}' }}</code> — contact first name; falls back to “there”.</li>
@@ -67,7 +67,7 @@
   </section>
 
   {% if placeholder is defined and placeholder %}
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="follow-up-settings-placeholder">
     <div data-lc-component="section-header">
       <h2>Neutral placeholder</h2>
       <span data-lc-component="badge" data-lc-variant="warning">Needs review</span>

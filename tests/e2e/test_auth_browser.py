@@ -236,12 +236,33 @@ def test_invite_passkey_totp_recovery_sign_in(live_app) -> None:
             page.locator("[data-lc-tour-dialog]").wait_for(state="visible")
             page.locator("[data-lc-tour-skip]").click()
             page.locator("[data-lc-tour-dialog]").wait_for(state="hidden")
+            assert (
+                page.evaluate(
+                    "() => window.localStorage.getItem('larcombe.tour.dashboard.v1')"
+                )
+                == "done"
+            )
             # Sessions stays reachable from the nav even though login lands on Dashboard.
             page.locator('nav[data-lc-component="nav"] a', has_text="Sessions").click()
             _wait_for_url(page, SESSIONS_PATTERN, "the sessions page via the nav link")
             assert page.url == f"{live_app.origin}/account/sessions"
             assert page.locator("h1").inner_text().strip() == "Sessions"
             assert page.locator('[data-lc-component="session"]').count() >= 1
+            # First visit to Sessions opens its own page-specific tour; dismiss
+            # it and confirm the storage key is per page.
+            page.locator("[data-lc-tour-dialog]").wait_for(state="visible")
+            assert (
+                page.locator("#lc-tour-title").inner_text().strip()
+                == "Your signed-in sessions"
+            )
+            page.locator("[data-lc-tour-skip]").click()
+            page.locator("[data-lc-tour-dialog]").wait_for(state="hidden")
+            assert (
+                page.evaluate(
+                    "() => window.localStorage.getItem('larcombe.tour.sessions.v1')"
+                )
+                == "done"
+            )
             sign_out()
 
             # Sign in with a TOTP code for the next step (never a replayed step).

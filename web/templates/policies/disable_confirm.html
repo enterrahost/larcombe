@@ -4,12 +4,12 @@
 {% block page_id %}policy-disable{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('policies_index') }}">Policies</a></p>
     <h1 data-lc-component="heading" data-lc-level="1">Disable this policy?</h1>
   </header>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="disable-summary">
     <dl data-lc-component="details">
       <div><dt>Policy</dt><dd>{{ policy.name }}</dd></div>
       <div><dt>Compliance type</dt><dd>{{ policy.module_id|module_label }} <span data-lc-component="muted">{{ policy.module_id }} v{{ policy.module_version }}</span></dd></div>
@@ -20,12 +20,12 @@
 
     {% if in_use %}
     <p data-lc-component="alert" data-lc-variant="warning">This policy is still used by {{ list_count }} list{% if list_count != 1 %}s{% endif %}. It can only be disabled after those lists move to an equal or stricter policy. Nothing has been changed.</p>
-    <div data-lc-component="form-actions">
+    <div data-lc-component="form-actions" data-lc-tour="disable-actions">
       <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('policy_edit', policy_id=policy.id) }}">Back to policy</a>
     </div>
     {% else %}
     <p data-lc-component="alert" data-lc-variant="warning">Disabling is one-way in this version. The policy stays in the history for audit and compliance, but it can no longer be assigned to a list or edited, and it will not appear as a choice for new lists.</p>
-    <form method="post" action="{{ request.url_for('policy_disable', policy_id=policy.id) }}" data-lc-form="policy-disable">
+    <form method="post" action="{{ request.url_for('policy_disable', policy_id=policy.id) }}" data-lc-form="policy-disable" data-lc-tour="disable-actions">
       <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">
       <input type="hidden" name="next" value="{{ request.url.path }}">
       <div data-lc-component="form-actions">

@@ -1941,6 +1941,67 @@
     }
   }
 
+  /* Mobile/tablet overflow containment (task-146): constrain the page grid,
+     cards and header/action rows so wide tables scroll inside their wrapper
+     instead of widening the document. Desktop layout is unchanged. */
+  @media (max-width: 48rem) {
+    [data-lc-region="main"] {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    [data-lc-component="page"] {
+      min-width: 0;
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    [data-lc-component="page-header"] {
+      grid-template-columns: minmax(0, 1fr);
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+
+    [data-lc-component="card"] {
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+    }
+
+    [data-lc-component="page"] > *,
+    [data-lc-component="card"] > *,
+    [data-lc-component="page-header"] > *,
+    [data-lc-component="section-header"] > *,
+    [data-lc-component="actions"] > *,
+    [data-lc-component="form-actions"] > *,
+    [data-lc-component="form-grid"] > * {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    [data-lc-component="actions"],
+    [data-lc-component="form-actions"],
+    [data-lc-component="form-grid"],
+    [data-lc-component="section-header"] {
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    [data-lc-component="section-header"] {
+      overflow-wrap: anywhere;
+    }
+
+    [data-lc-component="table-wrap"] {
+      position: relative;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-x: contain;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,

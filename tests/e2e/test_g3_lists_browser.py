@@ -21,6 +21,7 @@ from urllib.parse import quote
 import pyotp
 import pytest
 from sqlalchemy import create_engine, text
+from tour_support import disable_auto_tours
 
 from larcombe_core.auth.bootstrap import bootstrap
 from larcombe_core.config import Settings
@@ -174,6 +175,7 @@ def test_g3_lists_import_downgrade_and_delete(live_app) -> None:
                 f"`uv run playwright install --with-deps chromium`. ({exc})"
             )
         context = browser.new_context()
+        disable_auto_tours(context)
         page = context.new_page()
         page_errors: list[str] = []
         page.on("pageerror", lambda error: page_errors.append(str(error)))

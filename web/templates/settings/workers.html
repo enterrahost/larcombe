@@ -3,7 +3,7 @@
 {% block page_id %}settings-workers{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Settings</p>
     <h1 data-lc-component="heading" data-lc-level="1">Worker tokens and IP allowlist</h1>
     <p data-lc-component="muted">Worker tokens let a Sender App fetch approved messages and report delivery. Tokens are shown once when created or rotated and are stored only as hashes.</p>
@@ -24,7 +24,7 @@
   </section>
   {% endif %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="workers-tokens">
     <div data-lc-component="section-header">
       <h2>Worker tokens</h2>
       <span data-lc-component="count">{{ tokens|default([])|length }} in total</span>
@@ -99,7 +99,7 @@
     {% endif %}
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="workers-allowlist">
     <div data-lc-component="section-header">
       <h2>Worker IP allowlist</h2>
       <span data-lc-component="count">{{ allowlist|default([])|length }} of 50 entries</span>

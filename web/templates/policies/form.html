@@ -21,7 +21,7 @@
 {% block page_id %}{% if is_new %}policy-new{% else %}policy-edit{% endif %}{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('policies_index') }}">Policies</a></p>
     {% if is_new %}
     <h1 data-lc-component="heading" data-lc-level="1">New policy</h1>
@@ -30,7 +30,7 @@
     <div data-lc-component="section-header">
       <h1 data-lc-component="heading" data-lc-level="1">Edit policy</h1>
       {% if not policy.disabled %}
-      <div data-lc-component="actions">
+      <div data-lc-component="actions" data-lc-tour="policy-disable">
         <a data-lc-component="button" data-lc-variant="secondary" data-lc-size="small" href="{{ request.url_for('policy_disable_confirm', policy_id=policy.id) }}">Disable policy</a>
       </div>
       {% endif %}
@@ -50,7 +50,7 @@
   {% set m = module %}
   {% set m_schema = schema if schema is defined and schema else m.policy_schema %}
   {% set required_keys = m_schema.required|default([]) %}
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-module="{{ m.id }}">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-module="{{ m.id }}" data-lc-tour="policy-form">
     <div data-lc-component="section-header">
       <h2>{{ m.id|module_name }}</h2>
       <span data-lc-component="badge">Strictness {{ m.strictness }}</span>
@@ -78,7 +78,7 @@
   <p data-lc-component="hint"><a href="{{ request.url_for('policy_new') }}">Choose a different compliance type</a></p>
   {% else %}
   {% for m in modules|default([]) %}
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-module-option="{{ m.id }}">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-module-option="{{ m.id }}" data-lc-tour="policy-type">
     <div data-lc-component="section-header">
       <h2>{{ m.id|module_name }}</h2>
       <span data-lc-component="badge">Strictness {{ m.strictness }}</span>
@@ -104,7 +104,7 @@
   {% set cfg = values.config if values is defined and values.config is defined and values.config is mapping else (policy.config if policy.config is defined and policy.config is mapping else {}) %}
   {% set edit_name = values.name if values is defined and values.name is defined and values.name is not none else policy.name %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="policy-details">
     <h2>Policy details</h2>
     <dl data-lc-component="details">
       <div><dt>Compliance type</dt><dd>{{ policy.module_id|module_label }} <span data-lc-component="muted">{{ policy.module_id }} v{{ policy.module_version }}</span></dd></div>
@@ -126,7 +126,7 @@
     <a data-lc-component="button" data-lc-variant="secondary" href="{{ request.url_for('policies_index') }}">Back to policies</a>
   </div>
   {% else %}
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="policy-wording">
     <h2>Name and wording</h2>
     <form method="post" action="{{ request.url_for('policy_update', policy_id=policy.id) }}" data-lc-form="policy-update" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token|default('') }}">

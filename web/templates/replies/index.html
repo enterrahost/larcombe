@@ -10,7 +10,7 @@
 {% block page_id %}replies{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Inbox</p>
     <h1 data-lc-component="heading" data-lc-level="1">Replies</h1>
     <p data-lc-component="muted">Replies received through the Sender App. A reply that cannot be matched to a sent message is quarantined: no consent, suppression or message state changes are made for it automatically.</p>
@@ -18,20 +18,20 @@
 
   {% include "partials/notice.html" %}
 
-  <nav data-lc-component="tabs" aria-label="Reply filters">
+  <nav data-lc-component="tabs" aria-label="Reply filters" data-lc-tour="reply-tabs">
     {% for key, label in filter_tabs %}
     <a href="{{ base_url }}?filter={{ key }}{% if i %}&intent={{ i }}{% endif %}"{% if f == key and not i %} aria-current="page"{% endif %}>{{ label }}{% if key == 'quarantined' and quarantine_count is defined and quarantine_count %}<span data-lc-component="badge" data-lc-variant="warning" data-lc-nav-badge>{{ quarantine_count }}</span>{% endif %}</a>
     {% endfor %}
   </nav>
 
-  <nav data-lc-component="tabs" data-lc-variant="secondary" aria-label="Intent filters">
+  <nav data-lc-component="tabs" data-lc-variant="secondary" aria-label="Intent filters" data-lc-tour="reply-intents">
     <a href="{{ base_url }}?filter={{ f }}"{% if not i %} aria-current="page"{% endif %}>Any intent</a>
     {% for key, label in intent_tabs %}
     <a href="{{ base_url }}?intent={{ key }}{% if f != 'all' %}&filter={{ f }}{% endif %}"{% if i == key %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="reply-list">
     <div data-lc-component="section-header">
       <h2>{% if f == 'quarantined' %}Quarantined replies{% elif f == 'matched' %}Matched replies{% else %}All replies{% endif %}</h2>
       <span data-lc-component="count">{{ total|default(0) }} in total</span>

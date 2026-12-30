@@ -5,7 +5,7 @@
 {% block page_id %}settings-unsubscribe{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Settings</p>
     <h1 data-lc-component="heading" data-lc-level="1">Unsubscribe page</h1>
     <p data-lc-component="muted">Choose what recipients see on the public unsubscribe page. The page shows only your display name and a masked recipient address, never other workspace data.</p>
@@ -17,7 +17,7 @@
   <p data-lc-component="alert" data-lc-variant="info">You have read-only access. Changing the unsubscribe page requires an owner or operator.</p>
   {% endif %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="unsub-form">
     <h2>Branding and expiry</h2>
     {% if can_manage|default(false) %}
     <form method="post" action="{{ request.url_for('settings_unsubscribe_update') }}" data-lc-form="unsubscribe-settings" novalidate>
@@ -64,7 +64,7 @@
     <p data-lc-component="hint">Only your display name (or the name above) and a masked recipient address appear on the public page. The recipient can unsubscribe with one button, or reply to the email to opt out. The page keeps a suppression record as required by law; it does not promise deletion of records.</p>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-preview="unsubscribe">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-preview="unsubscribe" data-lc-tour="unsub-preview">
     <div data-lc-component="section-header">
       <h2>Wording preview</h2>
       <span data-lc-component="badge">Preview</span>

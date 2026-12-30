@@ -16,6 +16,7 @@ import uuid
 import pyotp
 import pytest
 from sqlalchemy import create_engine, text
+from tour_support import disable_auto_tours
 
 from larcombe_core.auth.bootstrap import bootstrap
 from larcombe_core.config import Settings
@@ -107,6 +108,7 @@ def test_policy_page_shows_sources_and_recorded_decisions(live_app) -> None:
         except PlaywrightError as exc:  # pragma: no cover - depends on the environment
             pytest.fail(f"Chromium is not installed for Playwright. ({exc})")
         context = browser.new_context()
+        disable_auto_tours(context)
         page = context.new_page()
         page_errors: list[str] = []
         page.on("pageerror", lambda error: page_errors.append(str(error)))

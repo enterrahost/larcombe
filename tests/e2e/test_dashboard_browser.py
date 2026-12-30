@@ -111,6 +111,14 @@ def _assert_no_horizontal_overflow(page, label: str) -> None:
     assert metrics["bodyWidth"] <= metrics["innerWidth"] + 1, (label, metrics)
 
 
+def _dismiss_tour_if_open(page) -> None:
+    """Skip a first-visit page tour when a legacy flow just needs the page."""
+    dialog = page.locator("[data-lc-tour-dialog]")
+    if dialog.is_visible():
+        page.locator("[data-lc-tour-skip]").click()
+        dialog.wait_for(state="hidden")
+
+
 @pytest.mark.gate_g8
 def test_dashboard_guide_tour_and_responsive_browser(live_app) -> None:
     settings = Settings(
@@ -297,7 +305,9 @@ def test_dashboard_guide_tour_and_responsive_browser(live_app) -> None:
                 assert page.locator("h1").inner_text().strip() == "Dashboard"
 
                 # Take the tour reopens; Escape closes and focus returns.
-                start_tour = page.locator('[data-lc-action="start-tour"]')
+                start_tour = page.locator(
+                    '[data-lc-tour="intro"] [data-lc-action="start-tour"]'
+                )
                 start_tour.click()
                 dialog.wait_for(state="visible")
                 assert _norm(progress.text_content()) == f"Step 1 of {step_count}"
@@ -305,7 +315,8 @@ def test_dashboard_guide_tour_and_responsive_browser(live_app) -> None:
                 dialog.wait_for(state="hidden")
                 assert page.evaluate(
                     "() => document.activeElement === "
-                    "document.querySelector('[data-lc-action=\"start-tour\"]')"
+                    "document.querySelector("
+                    "'[data-lc-tour=\"intro\"] [data-lc-action=\"start-tour\"]')"
                 )
 
                 # --- Empty dashboard cards and zero states at 1440x900. -----
@@ -350,13 +361,27 @@ def test_dashboard_guide_tour_and_responsive_browser(live_app) -> None:
                 assert page.locator("[data-lc-checklist-step]").count() == 5
 
                 # --- Guide page: sections, labels, links, responsive. -------
-                page.locator('[data-lc-tour="help"]').click()
+                page.locator('[data-lc-tour="guide"]').click()
                 page.wait_for_url(GUIDE_PATTERN, timeout=20000)
                 _wait_ready(page)
+                # First visit to the Guide opens its own page-specific tour.
+                dialog.wait_for(state="visible")
+                assert (
+                    page.locator("#lc-tour-title").inner_text().strip()
+                    == "The plain-language guide"
+                )
+                skip_button.click()
+                dialog.wait_for(state="hidden")
+                assert (
+                    page.evaluate(
+                        "() => window.localStorage.getItem('larcombe.tour.guide.v1')"
+                    )
+                    == "done"
+                )
                 assert overlay.get_attribute("hidden") is not None
                 assert page.locator("h1").inner_text().strip() == "How Larcombe works"
                 assert page.locator("body").get_attribute("data-lc-page") == "guide"
-                assert page.locator('[data-lc-tour="help"]').get_attribute(
+                assert page.locator('[data-lc-tour="guide"]').get_attribute(
                     "aria-current"
                 ) == "page"
                 sections = page.locator("[data-lc-guide-section]").evaluate_all(
@@ -500,7 +525,9 @@ def test_dashboard_guide_tour_and_responsive_browser(live_app) -> None:
                 assert fail_page.locator("h1").inner_text().strip() == "Dashboard"
                 fail_overlay = fail_page.locator("[data-lc-tour-overlay]")
                 assert fail_overlay.get_attribute("hidden") is not None
-                fail_page.locator('[data-lc-action="start-tour"]').click()
+                fail_page.locator(
+                    '[data-lc-tour="intro"] [data-lc-action="start-tour"]'
+                ).click()
                 assert fail_overlay.get_attribute("hidden") is not None
                 fail_page.locator('nav[data-lc-component="nav"] a', has_text="Lists").click()
                 fail_page.wait_for_url(LISTS_PATTERN, timeout=20000)
@@ -608,6 +635,9 @@ def test_dashboard_guide_tour_and_responsive_browser(live_app) -> None:
                 ).click()
                 page.wait_for_url(re.compile(r"/review(?:\?.*)?$"), timeout=20000)
                 assert "/review" in page.url and "state=failed" in page.url
+                page.wait_for_load_state("load")
+                _wait_ready(page)
+                _dismiss_tour_if_open(page)
                 page.locator('nav[data-lc-component="nav"] a', has_text="Dashboard").click()
                 page.wait_for_url(DASHBOARD_PATTERN, timeout=20000)
                 _wait_ready(page)
@@ -616,6 +646,9 @@ def test_dashboard_guide_tour_and_responsive_browser(live_app) -> None:
                 ).click()
                 page.wait_for_url(re.compile(r"/replies(?:\?.*)?$"), timeout=20000)
                 assert "/replies" in page.url and "intent=positive" in page.url
+                page.wait_for_load_state("load")
+                _wait_ready(page)
+                _dismiss_tour_if_open(page)
                 page.locator('nav[data-lc-component="nav"] a', has_text="Dashboard").click()
                 page.wait_for_url(DASHBOARD_PATTERN, timeout=20000)
                 _wait_ready(page)
@@ -626,6 +659,9 @@ def test_dashboard_guide_tour_and_responsive_browser(live_app) -> None:
                     re.compile(r"/settings/guardrails(?:\?.*)?$"), timeout=20000
                 )
                 assert "/settings/guardrails" in page.url
+                page.wait_for_load_state("load")
+                _wait_ready(page)
+                _dismiss_tour_if_open(page)
                 page.locator('nav[data-lc-component="nav"] a', has_text="Dashboard").click()
                 page.wait_for_url(DASHBOARD_PATTERN, timeout=20000)
                 _wait_ready(page)

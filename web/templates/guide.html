@@ -15,7 +15,7 @@
     <p data-lc-component="muted">A plain-language map of Larcombe: what it checks, how work moves, what each page is for, and the terms you will see. No prior knowledge assumed.</p>
   </header>
 
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="intro">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="intro" data-lc-tour="guide-intro">
     <div data-lc-component="section-header">
       <h2>Larcombe in 60 seconds</h2>
       <span data-lc-component="badge">Start here</span>
@@ -27,10 +27,11 @@
       <li><strong>An operator approves every message.</strong> Nothing auto-sends, drafts wait for an operator, and ambiguous delivery is never retried automatically.</li>
       <li><strong>Stops stay stopped.</strong> Replies and public unsubscribe actions update durable ledgers automatically. Hard-bounce, complaint, manual, legal-hold and imported suppression rows are not created automatically: this release has no DSN or mailbox-provider bounce/complaint webhook and no operator screen or import command for them. A permanent do-not-mail row is never lifted by a later reply.</li>
     </ul>
+    <p data-lc-component="hint">Every portal page has its own short walkthrough. The first visit to a page opens it automatically; choose <strong>Help</strong> in the account bar to replay that page's walkthrough at any time, and use <strong>Guide</strong> for this full reference.</p>
     <p data-lc-component="hint">Larcombe's compliance checks encode product requirements and cited public sources. They are not legal advice or a compliance certificate; legal review is required before commercial use.</p>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="workflow">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="workflow" data-lc-tour="guide-workflow">
     <div data-lc-component="section-header">
       <h2>How work moves through Larcombe</h2>
       <span data-lc-component="count">5 steps</span>
@@ -74,7 +75,7 @@
     </ol>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="pages">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="pages" data-lc-tour="guide-pages">
     <div data-lc-component="section-header">
       <h2>The pages</h2>
       <span data-lc-component="count">What each page is for</span>
@@ -134,7 +135,7 @@
     </div>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="glossary">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="glossary" data-lc-tour="guide-glossary">
     <div data-lc-component="section-header">
       <h2>Key ideas</h2>
       <span data-lc-component="count">Glossary</span>
@@ -171,7 +172,7 @@
     </dl>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="limits">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="limits" data-lc-tour="guide-limits">
     <div data-lc-component="section-header">
       <h2>Limits to know</h2>
       <span data-lc-component="count">Operator notes</span>
@@ -181,10 +182,11 @@
       <li><strong>No automatic bounce or complaint webhook.</strong> This release has no DSN or mailbox-provider bounce/complaint webhook, and no operator screen or import command for hard-bounce, complaint, manual or legal-hold suppressions. Replies and public unsubscribe actions are the automatic sources.</li>
       <li><strong>Bounces reported outside Larcombe.</strong> If your provider reports a bounce to you directly, handle it with the provider. Larcombe records the sender's failed delivery report on the Dashboard and in Review, not post-send bounce classification.</li>
       <li><strong>DNS health is setup health.</strong> The SPF, DKIM and DMARC score is a setup heuristic from read-only diagnostics, not inbox placement and not a deliverability guarantee.</li>
+      <li><strong>Tours and Help are browser-only.</strong> Each page remembers its walkthrough in this browser only, and tours never change tenant data. Help in the account bar replays the current page's walkthrough; this Guide remains the full reference.</li>
     </ul>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="first-send">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-guide-section="first-send" data-lc-tour="guide-first-send">
     <div data-lc-component="section-header">
       <h2>Your first send, step by step</h2>
       <span data-lc-component="count">Checklist</span>

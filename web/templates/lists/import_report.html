@@ -20,13 +20,13 @@
 {% block page_id %}import-report{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('list_detail', list_id=list.id) }}">{{ list.name }}</a></p>
     <h1 data-lc-component="heading" data-lc-level="1">Import report</h1>
     <p data-lc-component="muted">Every row in the file was checked. Accepted rows were added to this list; duplicates and rejected rows were skipped.</p>
   </header>
 
-  <dl data-lc-component="stats">
+  <dl data-lc-component="stats" data-lc-tour="import-stats">
     <div data-lc-import-stat="total"><dt>Rows in file</dt><dd>{{ total_n }}</dd></div>
     <div data-lc-import-stat="accepted"><dt>Accepted</dt><dd>{{ accepted_n }}</dd></div>
     <div data-lc-import-stat="duplicates"><dt>Duplicates skipped</dt><dd>{{ duplicate_n }}</dd></div>
@@ -35,7 +35,7 @@
 
   <p data-lc-component="alert" data-lc-variant="info">The file was processed in memory and is not stored. This report is not saved either, so copy anything you need before leaving this page.</p>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="import-rows">
     <div data-lc-component="section-header">
       <h2>Rows</h2>
       <span data-lc-component="count">{{ report_rows|length }} shown</span>
@@ -63,7 +63,7 @@
     {% endif %}
   </section>
 
-  <div data-lc-component="form-actions">
+  <div data-lc-component="form-actions" data-lc-tour="import-actions">
     <a data-lc-component="button" data-lc-variant="primary" href="{{ request.url_for('list_detail', list_id=list.id) }}">Back to list</a>
   </div>
 </div>

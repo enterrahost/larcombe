@@ -5,7 +5,7 @@
 {% block page_id %}follow-up-edit{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('follow_ups_index') }}">Follow-ups</a></p>
     <h1 data-lc-component="heading" data-lc-level="1">Edit follow-up draft</h1>
     <p data-lc-component="muted">{{ message.email or '—' }} · {{ message.campaign_name or 'Follow-up' }} · <span data-lc-component="badge">{{ message.state|replace('_', ' ')|capitalize }}</span></p>
@@ -25,7 +25,7 @@
   <p data-lc-component="alert" data-lc-variant="info">You have read-only access to follow-up drafts.</p>
   {% endif %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="follow-up-template">
     <h2>Template</h2>
     {% if can_manage|default(false) %}
     <form method="post" action="{{ request.url_for('follow_up_update', message_id=message.id) }}" data-lc-form="follow-up-edit" novalidate>
@@ -40,7 +40,7 @@
         <textarea id="follow-up-body" name="body" rows="14" maxlength="10000" required>{{ v_body }}</textarea>
         <p data-lc-component="hint">Plain text only; HTML is not interpreted. The opt-out line, postal address and legal name are appended automatically from the policy and sender identity. Do not paste an unsubscribe URL yourself; use the variable below.</p>
       </div>
-      <div data-lc-component="alert" data-lc-variant="info" data-lc-merge-help>
+      <div data-lc-component="alert" data-lc-variant="info" data-lc-merge-help data-lc-tour="follow-up-merge">
         <p><strong>Allowed template variables</strong></p>
         <ul data-lc-component="merge-help">
           <li><code data-lc-component="code">{{ '{{first_name}}' }}</code> — contact first name; falls back to “there”.</li>
@@ -69,7 +69,7 @@
   </section>
 
   {% if preview is defined and preview %}
-  <section data-lc-component="card" data-lc-variant="plain" data-lc-preview="follow-up">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-preview="follow-up" data-lc-tour="follow-up-preview">
     <div data-lc-component="section-header">
       <h2>Rendered preview</h2>
       <span data-lc-component="badge">Preview</span>

@@ -3,13 +3,13 @@
 {% block page_id %}sessions{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Account</p>
     <h1 data-lc-component="heading" data-lc-level="1">Sessions</h1>
     <p data-lc-component="muted">These are the browsers and devices signed in to your account in this workspace. Revoking another session, or signing out everywhere, asks you to confirm your identity first.</p>
   </header>
 
-  <div data-lc-component="sessions-list">
+  <div data-lc-component="sessions-list" data-lc-tour="sessions-list">
     {% for s in sessions %}
     <article data-lc-component="session"{% if s.current %} data-lc-variant="current"{% endif %}>
       <header data-lc-component="session-header">
@@ -32,7 +32,7 @@
     {% endfor %}
   </div>
 
-  <section data-lc-component="card" data-lc-variant="danger">
+  <section data-lc-component="card" data-lc-variant="danger" data-lc-tour="sessions-all">
     <h2>Sign out everywhere</h2>
     <p data-lc-component="muted">Ends every active session for your user, including on other devices. You will need to sign in again.</p>
     <form method="post" action="{{ request.url_for('sessions_revoke_all') }}">

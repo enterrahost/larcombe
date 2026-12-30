@@ -3,7 +3,7 @@
 {% block page_id %}settings-guardrails{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow">Settings</p>
     <h1 data-lc-component="heading" data-lc-level="1">Pacing guardrails</h1>
     <p data-lc-component="muted">These limits apply to every worker token in this workspace. The dispatcher leases at most one message at a time and never bursts after an idle period.</p>
@@ -15,7 +15,7 @@
   <p data-lc-component="alert" data-lc-variant="info">You have read-only access. Changing pacing requires an owner or operator.</p>
   {% endif %}
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="guardrails-form">
     <h2>Pacing, daily cap and timezone</h2>
     {% if can_manage|default(false) %}
     {% set p = pacing|default({}) %}
@@ -55,7 +55,7 @@
     {% endif %}
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="guardrails-connections">
     <h2>Connection limits</h2>
     <dl data-lc-component="details">
       <div><dt>Current portal client IP</dt><dd><code data-lc-component="code" data-lc-current-ip>{{ current_ip|default('unknown') }}</code></dd></div>

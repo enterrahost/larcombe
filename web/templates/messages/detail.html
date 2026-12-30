@@ -8,7 +8,7 @@
 {% block page_id %}message-detail{% endblock %}
 {% block content %}
 <div data-lc-component="page">
-  <header data-lc-component="page-header">
+  <header data-lc-component="page-header" data-lc-tour="intro">
     <p data-lc-component="eyebrow"><a href="{{ request.url_for('campaign_detail', campaign_id=message.campaign_id) }}">{{ message.campaign_name|default('Campaign') }}</a></p>
     <div data-lc-component="section-header">
       <h1 data-lc-component="heading" data-lc-level="1">Message</h1>
@@ -23,7 +23,7 @@
     <p data-lc-component="muted">Read-only. This page never sends, retries or approves a message.</p>
   </header>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="message-state">
     <h2>Delivery state</h2>
     <dl data-lc-component="details">
       <div><dt>Recipient</dt><dd>{{ message.display_name|default('—') }}<br><span data-lc-component="muted">{{ message.email }}</span></dd></div>
@@ -45,7 +45,7 @@
     <p data-lc-component="hint">Message id <code data-lc-component="code">{{ message.id }}</code></p>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="message-content">
     <h2>Subject and body</h2>
     <p data-lc-component="hint">Shown only to authorised users in this workspace. Message content is never written to audit or compliance events.</p>
     <div data-lc-component="field">
@@ -58,7 +58,7 @@
     </div>
   </section>
 
-  <section data-lc-component="card" data-lc-variant="plain">
+  <section data-lc-component="card" data-lc-variant="plain" data-lc-tour="message-decisions">
     <div data-lc-component="section-header">
       <h2>Compliance decisions</h2>
       <span data-lc-component="count">{{ decisions|default([])|length }} shown</span>
