@@ -15,7 +15,11 @@ permissions:
 jobs:
   test:
     name: lint and test
-    runs-on: ubuntu-latest
+    # Pin the runner image so the preinstalled PostgreSQL client major (16)
+    # matches the postgres:16 service container. Newer runners move to a
+    # PostgreSQL 18 client, whose archive/session settings are rejected by a
+    # PostgreSQL 16 server during the encrypted backup/restore drill.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     services:
